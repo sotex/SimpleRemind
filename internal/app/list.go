@@ -129,6 +129,8 @@ func (s *state) rightPane(cx *core.Scope) core.Node {
 		switch {
 		case s.settingsOpen.Get():
 			return s.settingsView(cx)
+		case s.calendarOpen.Get():
+			return s.calendarView(cx)
 		case s.editing.Get() != "":
 			return s.editor(cx)
 		default:

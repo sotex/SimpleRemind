@@ -16,6 +16,9 @@ type PreviewItem struct {
 	DayNote string
 	// Lunar is the lunar date of the day.
 	Lunar string
+	// CalendarNotes are the marks the user's calendars put on the
+	// day, "收垃圾" and the like.
+	CalendarNotes []string
 	// IsWeekend says the day is a Saturday or a Sunday.
 	IsWeekend bool
 	// Warnings are things to notice about this firing.
@@ -101,6 +104,16 @@ func (r RuleSpec) item(at time.Time) PreviewItem {
 		DayNote:   calendar.Describe(local),
 		Lunar:     lunar.Describe(),
 		IsWeekend: local.Weekday() == time.Saturday || local.Weekday() == time.Sunday,
+	}
+	// A custom calendar marks a day by name. The preview says so,
+	// because the user should see why a rule fired on that day.
+	for _, f := range r.CalendarFilters {
+		if f.Mode != "include" || f.ID == "" {
+			continue
+		}
+		if mark, ok := calendar.CustomOf(f.ID, local); ok && mark.Name != "" {
+			item.CalendarNotes = append(item.CalendarNotes, mark.Name)
+		}
 	}
 	hour := local.Hour()
 	switch {

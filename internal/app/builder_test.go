@@ -16,7 +16,7 @@ func openEditor(t *testing.T, app *nsgotest.App, title string) {
 	if !app.Exists("id:editor") {
 		t.Fatal("the editor did not open")
 	}
-	app.Type("id:field-title", title)
+	typeText(t, app, "id:field-title", title)
 	app.Settle()
 }
 

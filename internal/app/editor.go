@@ -43,6 +43,8 @@ func (s *state) editor(cx *core.Scope) core.Node {
 						},
 					},
 
+					s.calendarConditions(cx),
+
 					ui.FormSection{Title: "触发预览", Children: []core.Node{
 						s.previewPanel(cx),
 					}},

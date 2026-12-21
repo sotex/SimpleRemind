@@ -85,6 +85,16 @@ type state struct {
 	fullArmed bool
 	// settingsOpen says the settings pane is up in the right column.
 	settingsOpen *core.Signal[bool]
+	// calendarOpen says the calendar pane is up in the right column.
+	calendarOpen *core.Signal[bool]
+	// calendars are the calendars the rule engine can ask about.
+	calendars *core.Signal[[]domain.Calendar]
+	// selectedCalendar is the calendar whose days the pane shows.
+	selectedCalendar *core.Signal[string]
+	// newCalendarDate and newCalendarLabel are the day being added to
+	// the selected calendar.
+	newCalendarDate  *core.Signal[string]
+	newCalendarLabel *core.Signal[string]
 	// cardPanel, hudPanel, fullPanel and petPanel are the windows the
 	// channels keep open, each under its own key.
 	cardPanel *desktop.Window
@@ -114,25 +124,34 @@ func newState(app *core.Scope) (*state, error) {
 		// The list and the draft hold slices and structs that are not
 		// comparable, so their signals always tell their readers that
 		// something changed.
-		reminders:    core.NewSignalFunc(app, []domain.Reminder(nil), func(a, b []domain.Reminder) bool { return false }),
-		draft:        core.NewSignalFunc(app, domain.Reminder{}, func(a, b domain.Reminder) bool { return false }),
-		banner:       core.NewSignalFunc(app, banner{}, func(a, b banner) bool { return false }),
-		settings:     core.NewSignal(app, domain.DefaultSettings()),
-		cardContent:  core.NewSignalFunc(app, cardData{}, func(a, b cardData) bool { return false }),
-		hudContent:   core.NewSignalFunc(app, hudData{}, func(a, b hudData) bool { return false }),
-		fullContent:  core.NewSignalFunc(app, fullData{}, func(a, b fullData) bool { return false }),
-		petMood:      core.NewSignalFunc(app, petMood{Mood: "idle"}, func(a, b petMood) bool { return false }),
-		petBreathing: core.NewSignal(app, false),
-		settingsOpen: core.NewSignal(app, false),
-		filter:       core.NewSignal(app, filterAll),
-		selected:     core.NewSignal(app, ""),
-		editing:      core.NewSignal(app, ""),
-		paused:       core.NewSignal(app, false),
+		reminders:        core.NewSignalFunc(app, []domain.Reminder(nil), func(a, b []domain.Reminder) bool { return false }),
+		draft:            core.NewSignalFunc(app, domain.Reminder{}, func(a, b domain.Reminder) bool { return false }),
+		banner:           core.NewSignalFunc(app, banner{}, func(a, b banner) bool { return false }),
+		settings:         core.NewSignal(app, domain.DefaultSettings()),
+		cardContent:      core.NewSignalFunc(app, cardData{}, func(a, b cardData) bool { return false }),
+		hudContent:       core.NewSignalFunc(app, hudData{}, func(a, b hudData) bool { return false }),
+		fullContent:      core.NewSignalFunc(app, fullData{}, func(a, b fullData) bool { return false }),
+		petMood:          core.NewSignalFunc(app, petMood{Mood: "idle"}, func(a, b petMood) bool { return false }),
+		petBreathing:     core.NewSignal(app, false),
+		settingsOpen:     core.NewSignal(app, false),
+		calendarOpen:     core.NewSignal(app, false),
+		calendars:        core.NewSignalFunc(app, []domain.Calendar(nil), func(a, b []domain.Calendar) bool { return false }),
+		selectedCalendar: core.NewSignal(app, ""),
+		newCalendarDate:  core.NewSignal(app, ""),
+		newCalendarLabel: core.NewSignal(app, ""),
+		filter:           core.NewSignal(app, filterAll),
+		selected:         core.NewSignal(app, ""),
+		editing:          core.NewSignal(app, ""),
+		paused:           core.NewSignal(app, false),
 		// A card waits a minute before it takes the screen, if the
 		// reminder is allowed to.
 		escalateAfter: time.Minute,
 	}
 	st.loadSettings()
+	if err := s.EnsureBuiltinCalendars(); err != nil {
+		return nil, err
+	}
+	st.reloadCalendars()
 	list, err := s.ListReminders()
 	if err != nil {
 		return nil, err

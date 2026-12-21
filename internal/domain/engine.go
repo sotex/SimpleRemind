@@ -154,7 +154,7 @@ func (r RuleSpec) dayAllowed(day time.Time) bool {
 	// names.
 	var included, matched bool
 	for _, f := range r.CalendarFilters {
-		if f.Mode != "include" {
+		if f.Mode != "include" || !f.Matches() {
 			continue
 		}
 		included = true
@@ -167,7 +167,7 @@ func (r RuleSpec) dayAllowed(day time.Time) bool {
 		return false
 	}
 	for _, f := range r.CalendarFilters {
-		if f.Mode == "exclude" && r.filterMatches(f, local) {
+		if f.Mode == "exclude" && f.Matches() && r.filterMatches(f, local) {
 			return false
 		}
 	}
@@ -175,16 +175,65 @@ func (r RuleSpec) dayAllowed(day time.Time) bool {
 }
 
 // filterMatches says whether a day satisfies one calendar filter.
+//
+// The match says the question, not the calendar: "restday" asks the
+// workday calendar, "weekend" asks the plain week, "lunarDate" asks
+// the lunar calendar, and "exactDate" asks a calendar the user made
+// (or a set of dates carried in the rule itself).
 func (r RuleSpec) filterMatches(f CalendarFilter, day time.Time) bool {
-	switch f.Kind {
+	match := f.Match
+	if match == "" {
+		match = defaultMatch(f.Kind)
+	}
+	switch match {
 	case "workday":
 		return calendar.IsWorkday(day)
-	case "lunar":
+	case "restday":
+		return !calendar.IsWorkday(day)
+	case "holiday":
+		// A named day off: a bare weekend is not a holiday.
+		info := calendar.Workday(day)
+		return info.HasData && info.Name != "" && !info.IsWorkday
+	case "makeupWorkday":
+		// A rest day the government moved to a working day.
+		info := calendar.Workday(day)
+		return info.Name != "" && info.IsWorkday
+	case "weekend":
+		weekday := day.Local().Weekday()
+		return weekday == time.Saturday || weekday == time.Sunday
+	case "weekday":
+		weekday := day.Local().Weekday()
+		return weekday != time.Saturday && weekday != time.Sunday
+	case "lunarDate":
 		lunar := calendar.LunarOf(day)
-		return lunar.Month > 0
+		if lunar.Month == 0 {
+			return false
+		}
+		if f.Lunar == nil {
+			return true
+		}
+		return lunar.Month == f.Lunar.Month && lunar.Day == f.Lunar.Day && lunar.Leap == f.Lunar.Leap
+	case "exactDate":
+		key := day.Local().Format("2006-01-02")
+		if f.ID != "" {
+			if _, ok := calendar.CustomOf(f.ID, day); ok {
+				return true
+			}
+		}
+		return hasString(f.Dates, key)
 	default:
 		return false
 	}
+}
+
+// hasString says whether a list holds a string.
+func hasString(list []string, want string) bool {
+	for _, item := range list {
+		if item == want {
+			return true
+		}
+	}
+	return false
 }
 
 // windowAllows says whether a moment falls in the rule's window.

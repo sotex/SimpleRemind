@@ -98,6 +98,10 @@ func (s *state) previewRow(cx *core.Scope, item domain.PreviewItem, first bool) 
 	if item.Lunar != "" {
 		parts = append(parts, item.Lunar)
 	}
+	if item.DayNote != "" && item.DayNote != "工作日" && item.DayNote != "休息日" {
+		parts = append(parts, item.DayNote)
+	}
+	parts = append(parts, item.CalendarNotes...)
 	parts = append(parts, domain.FormatCountdown(item.At, s.now()))
 
 	return core.View{

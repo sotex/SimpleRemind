@@ -133,6 +133,13 @@ func (s *state) sidebarFooter(cx *core.Scope) core.Node {
 				TestID:   "pause-all",
 			},
 			ui.Button{
+				Text:    "日历",
+				Icon:    lucide.Calendar,
+				Variant: ui.ButtonGhost,
+				OnPress: s.toggleCalendars,
+				TestID:  "open-calendars",
+			},
+			ui.Button{
 				Text:    "设置",
 				Icon:    lucide.Settings,
 				Variant: ui.ButtonGhost,

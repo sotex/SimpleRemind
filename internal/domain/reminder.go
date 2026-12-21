@@ -79,12 +79,114 @@ type TimeWindow struct {
 // CalendarFilter keeps or drops a day by what a calendar says of it.
 type CalendarFilter struct {
 	// Mode is include or exclude: an include keeps the days a calendar
-	// names, an exclude drops them.
+	// names, an exclude drops them. Includes are OR, excludes are AND.
 	Mode string `json:"mode"`
 	// Kind is the calendar's kind: workday, lunar, custom, gregorian.
 	Kind string `json:"kind"`
 	// ID names the calendar when Kind is custom.
 	ID string `json:"id,omitempty"`
+	// Match is what the calendar is asked: workday, restday, holiday,
+	// makeupWorkday, weekend, weekday, lunarDate, exactDate. A missing
+	// match takes the kind's default, so rules written before this
+	// field existed keep their meaning.
+	Match string `json:"match,omitempty"`
+	// Lunar is the date to match when Match is lunarDate.
+	Lunar *LunarCond `json:"lunar,omitempty"`
+	// Dates are "2006-01-02" days to match when Match is exactDate and
+	// no calendar id is given. A rule can carry its own small set of
+	// days without depending on a calendar in the data file.
+	Dates []string `json:"dates,omitempty"`
+}
+
+// Matches says whether a filter asks about a day at all. A filter with
+// no match and no kind is a leftover from a half-written rule and is
+// ignored rather than quietly dropping every day.
+func (f CalendarFilter) Matches() bool {
+	return f.Kind != "" || f.Match != "" || f.ID != "" || len(f.Dates) > 0
+}
+
+// Label is the filter in a short phrase, for the editor's chips and
+// the rule's description.
+func (f CalendarFilter) Label() string {
+	match := f.Match
+	if match == "" {
+		match = defaultMatch(f.Kind)
+	}
+	switch match {
+	case "workday":
+		return "仅工作日"
+	case "restday":
+		return "仅休息日"
+	case "holiday":
+		return "跳过节假日"
+	case "makeupWorkday":
+		return "仅调休补班"
+	case "weekend":
+		return "仅周末"
+	case "weekday":
+		return "仅自然工作日"
+	case "lunarDate":
+		if f.Lunar != nil {
+			leap := ""
+			if f.Lunar.Leap {
+				leap = "闰"
+			}
+			return "农历" + leap + monthName(f.Lunar.Month) + "月" + monthDayName(f.Lunar.Day)
+		}
+		return "农历日期"
+	case "exactDate":
+		return "指定日期"
+	default:
+		return match
+	}
+}
+
+// defaultMatch is what a kind means when the rule does not say match.
+func defaultMatch(kind string) string {
+	switch kind {
+	case "workday":
+		return "workday"
+	case "lunar":
+		return "lunarDate"
+	case "gregorian":
+		return "weekday"
+	case "custom":
+		return "exactDate"
+	default:
+		return ""
+	}
+}
+
+// monthName is a lunar month in Chinese, "八".
+func monthName(month int) string {
+	names := [...]string{"正", "二", "三", "四", "五", "六", "七", "八", "九", "十", "冬", "腊"}
+	if month < 1 || month > len(names) {
+		return fmt.Sprint(month)
+	}
+	return names[month-1]
+}
+
+// monthDayName is a lunar day in Chinese, "十五".
+func monthDayName(day int) string {
+	if day >= 1 && day <= 30 {
+		small := [...]string{"初", "十", "廿", "三"}
+		digit := [...]string{"一", "二", "三", "四", "五", "六", "七", "八", "九", "十"}
+		switch {
+		case day == 10:
+			return "初十"
+		case day == 20:
+			return "二十"
+		case day == 30:
+			return "三十"
+		case day < 10:
+			return small[0] + digit[day-1]
+		case day < 20:
+			return "十" + digit[day-11]
+		case day < 30:
+			return small[2] + digit[day-21]
+		}
+	}
+	return fmt.Sprint(day)
 }
 
 // LunarCond is a date in the lunar calendar.

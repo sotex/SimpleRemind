@@ -19,7 +19,7 @@ func makeReminderWith(t *testing.T, app *nsgotest.App, title, level string, chan
 	if !app.Exists("id:editor") {
 		t.Fatal("the editor did not open")
 	}
-	app.Type("id:field-title", title)
+	typeText(t, app, "id:field-title", title)
 	app.Settle()
 	for _, id := range channels {
 		app.Press("id:channel-" + id)
