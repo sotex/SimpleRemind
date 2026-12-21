@@ -1,0 +1,152 @@
+package app
+
+import (
+	"strings"
+
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/icons/lucide"
+	"github.com/nsgo-dev/nsgo/ui"
+
+	"github.com/simpleremind/app/internal/domain"
+)
+
+// listPane is the list of reminders in the middle of the window.
+func (s *state) listPane(cx *core.Scope) core.Node {
+	return core.Dynamic(func(cx *core.Scope) core.Node {
+		list := s.visible()
+		var rows []core.Node
+		for _, r := range list {
+			rows = append(rows, s.row(cx, r))
+		}
+		if len(rows) == 0 {
+			rows = append(rows, s.emptyList(cx))
+		}
+		return core.View{
+			TestID: "list-pane",
+			Style:  core.Style{FlexGrow: 1},
+			Children: []core.Node{
+				core.Scroll{Style: core.Style{FlexGrow: 1}, Children: []core.Node{
+					core.View{Style: core.Style{Padding: core.All(16), Gap: 8}, Children: rows},
+				}},
+			},
+		}
+	})
+}
+
+// emptyList says there is nothing here, and what to do about it.
+func (s *state) emptyList(cx *core.Scope) core.Node {
+	colors := ui.ColorsOf(cx)
+	return core.View{
+		TestID: "empty-list",
+		Style:  core.Style{Padding: core.All(32), Gap: 10, AlignItems: core.AlignStart},
+		Children: []core.Node{
+			core.Text{Content: "这里还没有提醒", Style: ui.TypeTitle},
+			core.Text{Content: "点右上角的「新建提醒」，或者按 Ctrl+N。", StyleFunc: func() core.Style {
+				return ui.TypeBody.Merge(core.Style{Color: colors.Muted()})
+			}},
+		},
+	}
+}
+
+// row is one reminder in the list.
+func (s *state) row(cx *core.Scope, r domain.Reminder) core.Node {
+	colors := ui.ColorsOf(cx)
+	return core.View{
+		TestID: "row-" + r.ID,
+		Style: core.Style{
+			Direction: core.Row, AlignItems: core.AlignCenter, Gap: 12,
+			Padding: core.Symmetric(10, 12), CornerRadius: 10,
+		},
+		StyleFunc: func() core.Style {
+			if s.selected.Get() == r.ID {
+				return core.Style{Background: colors.AccentFill()}
+			}
+			return core.Style{}
+		},
+		OnPress: func(core.PressEvent) {
+			s.selected.Set(r.ID)
+			s.editing.Set("")
+		},
+		Children: []core.Node{
+			core.View{Style: core.Style{FlexGrow: 1, Gap: 3}, Children: []core.Node{
+				core.Text{ContentFunc: func() string { return r.Title }, Style: ui.TypeTitle},
+				core.Text{ContentFunc: func() string { return s.rowSubtitle(r) }, StyleFunc: func() core.Style {
+					return ui.TypeCaption.Merge(core.Style{Color: colors.Muted()})
+				}},
+			}},
+			ui.Switch{
+				Checked:  func() bool { return r.Enabled },
+				OnChange: func(on bool) { s.toggle(r.ID, on) },
+				Label:    r.Title,
+				TestID:   "toggle-" + r.ID,
+			},
+			ui.Button{
+				Text:    "试提醒",
+				Variant: ui.ButtonGhost,
+				Size:    ui.SizeSmall,
+				OnPress: func() { s.fire(r, true) },
+				TestID:  "test-" + r.ID,
+			},
+			ui.IconButton{
+				Icon:    lucide.Trash,
+				Label:   "删除",
+				OnPress: func() { s.deleteReminder(r.ID) },
+				TestID:  "delete-" + r.ID,
+			},
+		},
+	}
+}
+
+// rowSubtitle is the line under a reminder's title: when it fires, and
+// how it says so.
+func (s *state) rowSubtitle(r domain.Reminder) string {
+	at := r.Rule.Moment()
+	moment := "未设置时间"
+	if !at.IsZero() {
+		moment = domain.FormatMoment(s.now(), at)
+	}
+	parts := []string{moment}
+	if !r.FiredAt.IsZero() {
+		parts = append(parts, "已触发")
+	} else if !r.Enabled {
+		parts = append(parts, "已暂停")
+	} else if at.IsZero() || !at.After(s.now()) {
+		parts = append(parts, "已过期")
+	}
+	if names := r.ChannelNames(); len(names) > 0 {
+		parts = append(parts, names[0])
+	}
+	return strings.Join(parts, " · ")
+}
+
+// rightPane is the panel at the end of the window: the editor when a
+// reminder is being made or changed, and the detail of the selected one
+// otherwise.
+func (s *state) rightPane(cx *core.Scope) core.Node {
+	return core.Dynamic(func(cx *core.Scope) core.Node {
+		if s.editing.Get() != "" {
+			return s.editor(cx)
+		}
+		return s.detail(cx)
+	})
+}
+
+// testNext fires the soonest reminder, to show what one looks like.
+func (s *state) testNext() {
+	list := s.all()
+	if len(list) == 0 {
+		s.showBanner("没有提醒可试", "先新建一条提醒。", "warn")
+		return
+	}
+	soonest, soonestAt := list[0], list[0].Rule.Moment()
+	for _, r := range list {
+		at := r.Rule.Moment()
+		if at.IsZero() {
+			continue
+		}
+		if soonestAt.IsZero() || at.Before(soonestAt) {
+			soonest, soonestAt = r, at
+		}
+	}
+	s.fire(soonest, true)
+}

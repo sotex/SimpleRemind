@@ -1,0 +1,19 @@
+name: SimpleRemind
+id: cn.simpleremind.app
+version: 0.1.0
+
+# The app's icon, in the formats the platforms want. The PNG is what
+# Windows and Linux use; macOS wants an .icns or an .icon.
+# icon:
+#   png: assets/Icon.png
+
+dev:
+  # native: this machine's backend; web: the browser.
+  target: native
+  # true rebuilds and restarts the app on save.
+  hot_reload: true
+
+build:
+  output: dist
+  open: false
+  targets: [windows_x64, macos_arm64, linux_x64]

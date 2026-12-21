@@ -1,0 +1,509 @@
+// Package app wires the parts together and draws the windows.
+//
+// It is the only package that knows how a reminder looks on screen; the
+// model, the store and the scheduler know nothing of it.
+package app
+
+import (
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/nsgo-dev/nsgo/core"
+
+	"github.com/simpleremind/app/internal/domain"
+	"github.com/simpleremind/app/internal/platform"
+	"github.com/simpleremind/app/internal/scheduler"
+	"github.com/simpleremind/app/internal/store"
+)
+
+// The filters the sidebar offers.
+const (
+	filterAll     = "all"
+	filterEnabled = "enabled"
+	filterPaused  = "paused"
+	filterFired   = "fired"
+)
+
+// The identifiers the app's own notifications carry, so a press or a
+// button tells which reminder it belongs to.
+const (
+	notificationPrefix = "reminder:"
+	actionSnooze       = "snooze"
+	actionDone         = "done"
+)
+
+// banner is the notice the window shows across its top.
+type banner struct {
+	Title string
+	Body  string
+	// Tone is info, warn or error.
+	Tone string
+}
+
+// state is what the app's windows share.
+type state struct {
+	app   *core.Scope
+	store *store.Store
+	sched *scheduler.Scheduler
+
+	// reminders is every reminder, in the order the list shows them.
+	reminders *core.Signal[[]domain.Reminder]
+	// filter is which of them the list shows.
+	filter *core.Signal[string]
+	// selected is the reminder the detail panel shows.
+	selected *core.Signal[string]
+	// editing is the reminder being edited: nothing for none, "new" for
+	// one being made, the reminder's id for one being changed.
+	editing *core.Signal[string]
+	// draft is the reminder being edited, the form's fields bound to.
+	draft *core.Signal[domain.Reminder]
+	// paused holds every reminder back until it is lifted.
+	paused *core.Signal[bool]
+	// banner is the notice at the top of the window.
+	banner *core.Signal[banner]
+	// askedPermission says the app has already asked the system for
+	// permission to show notifications.
+	askedPermission bool
+}
+
+// newState opens the store and reads what is in it.
+func newState(app *core.Scope) (*state, error) {
+	path := storePath(app)
+	s, err := store.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	st := &state{
+		app:   app,
+		store: s,
+		sched: scheduler.New(),
+		// The list and the draft hold slices and structs that are not
+		// comparable, so their signals always tell their readers that
+		// something changed.
+		reminders: core.NewSignalFunc(app, []domain.Reminder(nil), func(a, b []domain.Reminder) bool { return false }),
+		draft:     core.NewSignalFunc(app, domain.Reminder{}, func(a, b domain.Reminder) bool { return false }),
+		banner:    core.NewSignalFunc(app, banner{}, func(a, b banner) bool { return false }),
+		filter:    core.NewSignal(app, filterAll),
+		selected:  core.NewSignal(app, ""),
+		editing:   core.NewSignal(app, ""),
+		paused:    core.NewSignal(app, false),
+	}
+	list, err := s.ListReminders()
+	if err != nil {
+		return nil, err
+	}
+	domain.SortReminders(list)
+	st.reminders.Set(list)
+	st.sched.Sync(list, st.now())
+	return st, nil
+}
+
+// now is the current moment, as the app's clock has it.
+//
+// The app never reads the machine's clock for itself: what it shows,
+// what it schedules and what it fires all come from the one clock the
+// platform gives it, so they cannot disagree.
+func (s *state) now() time.Time { return platform.Now(s.app) }
+
+// reload reads every reminder from the file and tells the app.
+func (s *state) reload() {
+	list, err := s.store.ListReminders()
+	if err != nil {
+		s.showBanner("读取提醒失败", err.Error(), "error")
+		return
+	}
+	domain.SortReminders(list)
+	s.reminders.Set(list)
+	s.sched.Sync(list, s.now())
+	s.updateBadge()
+}
+
+// all is every reminder.
+func (s *state) all() []domain.Reminder { return s.reminders.Get() }
+
+// visible is the reminders the list shows under the filter.
+func (s *state) visible() []domain.Reminder {
+	filter := s.filter.Get()
+	var list []domain.Reminder
+	for _, r := range s.all() {
+		switch filter {
+		case filterEnabled:
+			if r.Enabled && r.FiredAt.IsZero() {
+				list = append(list, r)
+			}
+		case filterPaused:
+			if !r.Enabled {
+				list = append(list, r)
+			}
+		case filterFired:
+			if !r.FiredAt.IsZero() {
+				list = append(list, r)
+			}
+		default:
+			list = append(list, r)
+		}
+	}
+	return list
+}
+
+// counts are how many reminders each filter holds.
+func (s *state) counts() map[string]int {
+	counts := map[string]int{filterAll: 0, filterEnabled: 0, filterPaused: 0, filterFired: 0}
+	for _, r := range s.all() {
+		counts[filterAll]++
+		switch {
+		case !r.FiredAt.IsZero():
+			counts[filterFired]++
+		case r.Enabled:
+			counts[filterEnabled]++
+		default:
+			counts[filterPaused]++
+		}
+	}
+	return counts
+}
+
+// find is the reminder with the id.
+func (s *state) find(id string) (domain.Reminder, bool) {
+	for _, r := range s.all() {
+		if r.ID == id {
+			return r, true
+		}
+	}
+	return domain.Reminder{}, false
+}
+
+// selectedReminder is the reminder the detail panel shows.
+func (s *state) selectedReminder() (domain.Reminder, bool) {
+	return s.find(s.selected.Get())
+}
+
+// newReminder opens the editor on a reminder being made: an hour from
+// now, enabled, reaching the user by a system notification.
+func (s *state) newReminder() {
+	at := s.now().Add(time.Hour).Truncate(time.Minute)
+	s.draft.Set(domain.Reminder{
+		ID:       s.newID(),
+		Title:    "",
+		Note:     "",
+		Rule:     domain.RuleSpec{Kind: domain.KindOnce, At: at.UTC()},
+		Channels: []string{"system_notification", "notification_actions"},
+		MaxLevel: domain.LevelInterrupt,
+		Enabled:  true,
+	})
+	s.editing.Set("new")
+	s.selected.Set("")
+}
+
+// edit opens the editor on a reminder being changed.
+func (s *state) edit(id string) {
+	r, ok := s.find(id)
+	if !ok {
+		return
+	}
+	s.draft.Set(r)
+	s.editing.Set(id)
+}
+
+// cancelEdit closes the editor without saving.
+func (s *state) cancelEdit() {
+	s.editing.Set("")
+}
+
+// saveDraft writes the reminder being edited.
+func (s *state) saveDraft() {
+	d := s.draft.Get()
+	if strings.TrimSpace(d.Title) == "" {
+		s.showBanner("还差一个标题", "提醒需要一个名字。", "warn")
+		return
+	}
+	if d.Rule.Moment().IsZero() {
+		s.showBanner("还差一个时间", "提醒需要一个时间。", "warn")
+		return
+	}
+	if len(d.Channels) == 0 {
+		s.showBanner("还差一个提醒方式", "选一种它提醒你的方式。", "warn")
+		return
+	}
+	now := s.now()
+	if d.CreatedAt.IsZero() {
+		d.CreatedAt = now
+	}
+	d.UpdatedAt = now
+	// A reminder that was given a new moment has not fired yet.
+	d.FiredAt = time.Time{}
+	d.Rule.At = d.Rule.At.UTC()
+
+	if err := s.store.SaveReminder(d); err != nil {
+		s.showBanner("保存失败", err.Error(), "error")
+		return
+	}
+	s.editing.Set("")
+	s.selected.Set(d.ID)
+	s.reload()
+	s.showBanner("已保存", d.Title, "info")
+}
+
+// deleteReminder removes a reminder.
+func (s *state) deleteReminder(id string) {
+	r, ok := s.find(id)
+	if !ok {
+		return
+	}
+	if err := s.store.DeleteReminder(id); err != nil {
+		s.showBanner("删除失败", err.Error(), "error")
+		return
+	}
+	s.sched.Remove(id)
+	if s.selected.Get() == id {
+		s.selected.Set("")
+	}
+	if s.editing.Get() == id {
+		s.editing.Set("")
+	}
+	s.reload()
+	s.showBanner("已删除", r.Title, "info")
+}
+
+// toggle turns a reminder on or off.
+func (s *state) toggle(id string, on bool) {
+	r, ok := s.find(id)
+	if !ok {
+		return
+	}
+	r.Enabled = on
+	r.UpdatedAt = s.now()
+	if err := s.store.SaveReminder(r); err != nil {
+		s.showBanner("保存失败", err.Error(), "error")
+		return
+	}
+	s.sched.Upsert(r, s.now())
+	s.reload()
+}
+
+// toggleAll turns every reminder on or off.
+func (s *state) toggleAll(on bool) {
+	for _, r := range s.all() {
+		if r.Enabled == on {
+			continue
+		}
+		r.Enabled = on
+		r.UpdatedAt = s.now()
+		if err := s.store.SaveReminder(r); err != nil {
+			s.showBanner("保存失败", err.Error(), "error")
+			return
+		}
+	}
+	s.reload()
+}
+
+// setPaused holds every reminder back, or lets them go.
+func (s *state) setPaused(paused bool) {
+	s.paused.Set(paused)
+	s.updateBadge()
+}
+
+// fire delivers a reminder now.
+//
+// A test fire shows the reminder without marking it done, so that the
+// user can see what it looks like and the reminder still comes.
+func (s *state) fire(r domain.Reminder, test bool) {
+	now := s.now()
+	at := r.Rule.Moment()
+	late := !at.IsZero() && now.After(at.Add(time.Minute))
+
+	title := r.Title
+	body := r.Note
+	if body == "" {
+		body = domain.FormatMoment(s.now(), at)
+	}
+
+	channels := r.Channels
+	if len(channels) == 0 {
+		channels = []string{"system_notification"}
+	}
+
+	for _, id := range channels {
+		switch id {
+		case "system_notification":
+			s.askPermission()
+			note := platform.Notification{
+				ID:    notificationPrefix + r.ID,
+				Title: title,
+				Body:  body,
+			}
+			// The buttons ride on the notification itself: a second
+			// notification would only replace the first.
+			if r.HasChannel("notification_actions") {
+				note.Actions = []platform.Action{
+					{ID: actionSnooze, Title: "推迟 10 分钟"},
+					{ID: actionDone, Title: "完成"},
+				}
+			}
+			if err := platform.ShowNotification(s.app, note); err != nil {
+				s.showBanner("通知没有发出", err.Error(), "error")
+			}
+		case "app_toast":
+			tone := "info"
+			if late {
+				tone = "warn"
+			}
+			s.showBanner(title, body, tone)
+		case "badge":
+			// The badge counts what is waiting; the scheduler keeps it in
+			// step rather than a fire.
+		}
+	}
+
+	if test {
+		return
+	}
+
+	// The reminder has been delivered: it does not come again.
+	r.FiredAt = now
+	r.UpdatedAt = now
+	if err := s.store.SaveReminder(r); err != nil {
+		s.showBanner("记录失败", err.Error(), "error")
+	}
+	status := store.StatusFired
+	if late {
+		status = store.StatusMissed
+	}
+	if err := s.store.RecordOccurrence(store.Occurrence{
+		ID:          s.newID(),
+		ReminderID:  r.ID,
+		ScheduledAt: at,
+		FiredAt:     now,
+		Status:      status,
+		Channel:     "system_notification",
+	}); err != nil {
+		s.showBanner("记录失败", err.Error(), "error")
+	}
+	s.sched.Remove(r.ID)
+	s.reload()
+}
+
+// snooze puts a reminder off for a while.
+func (s *state) snooze(id string, by time.Duration) {
+	r, ok := s.find(id)
+	if !ok {
+		return
+	}
+	r.Rule.At = s.now().Add(by).UTC()
+	r.FiredAt = time.Time{}
+	r.Enabled = true
+	r.UpdatedAt = s.now()
+	if err := s.store.SaveReminder(r); err != nil {
+		s.showBanner("推迟失败", err.Error(), "error")
+		return
+	}
+	if err := s.store.RecordOccurrence(store.Occurrence{
+		ID:          s.newID(),
+		ReminderID:  id,
+		ScheduledAt: r.Rule.Moment(),
+		Status:      store.StatusSnoozed,
+	}); err != nil {
+		s.showBanner("记录失败", err.Error(), "error")
+	}
+	s.sched.Upsert(r, s.now())
+	s.reload()
+	s.showBanner("已推迟", domain.FormatMoment(s.now(), r.Rule.Moment()), "info")
+}
+
+// complete marks a reminder as dealt with.
+func (s *state) complete(id string) {
+	r, ok := s.find(id)
+	if !ok {
+		return
+	}
+	r.Enabled = false
+	r.FiredAt = s.now()
+	r.UpdatedAt = s.now()
+	if err := s.store.SaveReminder(r); err != nil {
+		s.showBanner("保存失败", err.Error(), "error")
+		return
+	}
+	s.sched.Remove(id)
+	s.reload()
+}
+
+// showBanner puts a notice at the top of the window.
+func (s *state) showBanner(title, body, tone string) {
+	s.banner.Set(banner{Title: title, Body: body, Tone: tone})
+}
+
+// askPermission asks the system to let the app show notifications. It
+// asks once, the first time a reminder needs one, so that the app does
+// not greet the user with a prompt before it has anything to say.
+func (s *state) askPermission() {
+	if s.askedPermission {
+		return
+	}
+	s.askedPermission = true
+	platform.RequestNotificationPermission(s.app, func(core.NotificationPermission) {})
+}
+
+// onNotificationAction is what the user chose in a notification: the
+// "推迟" or "完成" button.
+func (s *state) onNotificationAction(r platform.ActionResponse) {
+	id := strings.TrimPrefix(r.NotificationID, notificationPrefix)
+	if id == "" {
+		return
+	}
+	switch r.ActionID {
+	case actionSnooze:
+		s.snooze(id, 10*time.Minute)
+	case actionDone:
+		s.complete(id)
+	}
+}
+
+// onNotificationPress is the user clicking a notification: the app comes
+// up with the reminder it was about.
+func (s *state) onNotificationPress(id string) {
+	if rid := strings.TrimPrefix(id, notificationPrefix); rid != "" {
+		s.selected.Set(rid)
+	}
+	s.showMainWindow()
+}
+
+// clearBanner takes the notice away.
+func (s *state) clearBanner() {
+	s.banner.Set(banner{})
+}
+
+// updateBadge puts the number of reminders waiting on the app's icon.
+func (s *state) updateBadge() {
+	pending := s.sched.Pending()
+	if s.paused.Get() {
+		pending = 0
+	}
+	platform.SetBadge(s.app, pending)
+}
+
+// tick fires what is due, and keeps the badge and the tray in step.
+func (s *state) tick(now time.Time) {
+	if s.paused.Get() {
+		return
+	}
+	due := s.sched.Due(now)
+	for _, r := range due {
+		s.fire(r, false)
+	}
+	s.updateBadge()
+}
+
+// newID is a new reminder's or occurrence's identifier.
+func (s *state) newID() string {
+	return strconv.FormatInt(s.now().UnixNano(), 36) + "-" + strconv.FormatInt(nextSeq(), 36)
+}
+
+// nextSeq counts the identifiers made in a run, so that two of them in
+// the same nanosecond do not share one.
+var seq int64
+
+func nextSeq() int64 {
+	seq++
+	return seq
+}
