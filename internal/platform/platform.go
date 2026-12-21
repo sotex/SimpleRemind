@@ -26,6 +26,30 @@ func SystemWakes(cx *core.Scope) int { return desktop.SystemWakes(cx) }
 // SetBadge puts a count on the app's icon in the task bar.
 func SetBadge(cx *core.Scope, count int) { cx.SetBadge(count) }
 
+// Monitors are the displays and their bounds, in screen coordinates.
+func Monitors(cx *core.Scope) []core.DisplayInfo { return desktop.Monitors(cx) }
+
+// OpenPanel opens a borderless panel, hidden, to show with Window.Show.
+// A card, a banner and a pet are all panels: windows without a frame
+// that never take the keyboard away from what the user is doing.
+func OpenPanel(cx *core.Scope, opts desktop.PanelOptions, content func(cx *core.Scope) core.Node) *desktop.Window {
+	return desktop.OpenPanel(cx, opts, content)
+}
+
+// OpenWindow opens a window showing content.
+func OpenWindow(cx *core.Scope, opts desktop.WindowOptions, content func(cx *core.Scope) core.Node) *desktop.Window {
+	return desktop.OpenWindow(cx, opts, content)
+}
+
+// SetFullScreen enters or leaves full screen on the display the window
+// is on, or on the display named.
+func SetFullScreen(cx *core.Scope, on bool, displayID ...string) {
+	desktop.SetFullScreen(cx, on, displayID...)
+}
+
+// CanPlaceWindows says the app may put a panel at screen coordinates.
+func CanPlaceWindows(cx *core.Scope) bool { return cx.Env().CanPlaceWindows() }
+
 // AvailableChannels are the channels this build can actually deliver.
 // The rest of the catalog waits for its turn.
 func AvailableChannels() []string {
@@ -33,6 +57,10 @@ func AvailableChannels() []string {
 		"system_notification",
 		"notification_actions",
 		"app_toast",
+		"desktop_card",
+		"desktop_pet",
+		"hud",
+		"fullscreen",
 		"badge",
 	}
 }

@@ -1,0 +1,121 @@
+package app
+
+import (
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/icons/lucide"
+	"github.com/nsgo-dev/nsgo/ui"
+
+	"github.com/simpleremind/app/internal/domain"
+)
+
+// toggleSettings opens the settings, or closes them.
+func (s *state) toggleSettings() {
+	if s.editing.Get() != "" {
+		// The editor keeps its draft; the settings take the pane only
+		// when nothing is being edited.
+		return
+	}
+	s.settingsOpen.Set(!s.settingsOpen.Get())
+}
+
+// settingsView is the app's settings: how far a new reminder may
+// interrupt by default, and the part of the day the app keeps quiet
+// in. Every change is saved as it is made, the way the reminders are.
+func (s *state) settingsView(cx *core.Scope) core.Node {
+	colors := ui.ColorsOf(cx)
+
+	levels := make([]ui.Option[int], 0, len(domain.LevelNames))
+	for i, name := range domain.LevelNames {
+		levels = append(levels, ui.Option[int]{Value: i, Label: name})
+	}
+
+	return core.View{
+		TestID: "settings",
+		Style:  core.Style{Padding: core.All(20), Gap: 14, FlexGrow: 1},
+		Children: []core.Node{
+			core.View{
+				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
+				Children: []core.Node{
+					core.Icon{SVG: lucide.Settings(), StyleFunc: func() core.Style {
+						return core.Style{Width: core.Pt(18), Height: core.Pt(18), Color: colors.Muted()}
+					}},
+					core.Text{Content: "设置", Role: core.RoleHeader, Style: ui.TypeHeading},
+					core.View{Style: core.Style{FlexGrow: 1}},
+					ui.IconButton{Icon: lucide.X, Label: "关闭设置", OnPress: s.toggleSettings, TestID: "settings-close"},
+				},
+			},
+			ui.FormRow{
+				Title:  "新提醒的默认强度",
+				Detail: "新建的提醒最多打扰到这里；单条提醒还可以自己收紧。",
+				Control: ui.Select[int]{
+					Options:  levels,
+					Value:    func() int { return int(s.settings.Get().DefaultMaxLevel) },
+					OnChange: func(v int) { s.saveSettingsWith(func(st *domain.Settings) { st.DefaultMaxLevel = domain.Level(v) }) },
+					TestID:   "setting-level",
+				},
+			},
+			ui.FormRow{
+				Title:  "勿扰时段",
+				Detail: "这段时间里只有静默的提醒照常，其余的都攒着；时段一过，一次性告诉你错过了什么。",
+				Control: ui.Switch{
+					Checked: func() bool { return s.settings.Get().Quiet.Enabled },
+					OnChange: func(on bool) {
+						s.saveSettingsWith(func(st *domain.Settings) { st.Quiet.Enabled = on })
+					},
+					TestID: "setting-quiet",
+				},
+			},
+			core.Show{
+				When: func() bool { return s.settings.Get().Quiet.Enabled },
+				Then: func(cx *core.Scope) core.Node {
+					colors := ui.ColorsOf(cx)
+					return core.View{
+						Style: core.Style{Direction: core.Row, Gap: 12, AlignItems: core.AlignCenter},
+						Children: []core.Node{
+							s.quietField(cx, "setting-quiet-start", "从", func() string { return s.settings.Get().Quiet.Start },
+								func(v string) { s.saveSettingsWith(func(st *domain.Settings) { st.Quiet.Start = v }) }),
+							core.Text{Content: "到", StyleFunc: func() core.Style {
+								return core.Style{Color: colors.Muted()}
+							}},
+							s.quietField(cx, "setting-quiet-end", "", func() string { return s.settings.Get().Quiet.End },
+								func(v string) { s.saveSettingsWith(func(st *domain.Settings) { st.Quiet.End = v }) }),
+						},
+					}
+				},
+			},
+			core.Text{
+				Content:   "时段可以跨过零点：从 23:00 到 08:00，管的是整个夜里。",
+				StyleFunc: func() core.Style { return ui.TypeCaption.Merge(core.Style{Color: colors.Muted()}) },
+			},
+		},
+	}
+}
+
+// quietField is one end of the quiet hours, typed as a clock time.
+// What the user types is kept as it is typed; the settings clean up
+// what they cannot read when they are saved.
+func (s *state) quietField(cx *core.Scope, testID, label string, get func() string, set func(string)) core.Node {
+	colors := ui.ColorsOf(cx)
+	return core.View{
+		Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
+		Children: []core.Node{
+			core.Text{Content: label, StyleFunc: func() core.Style {
+				return core.Style{Color: colors.Muted()}
+			}},
+			ui.Input{
+				Value:       get,
+				OnChange:    set,
+				Placeholder: "23:00",
+				Style:       core.Style{Width: core.Pt(96)},
+				TestID:      testID,
+			},
+		},
+	}
+}
+
+// saveSettingsWith changes the settings in one place and writes them.
+func (s *state) saveSettingsWith(change func(*domain.Settings)) {
+	st := s.settings.Get()
+	change(&st)
+	s.saveSettings(st)
+}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/desktop"
 
 	"github.com/simpleremind/app/internal/domain"
 	"github.com/simpleremind/app/internal/platform"
@@ -62,9 +63,41 @@ type state struct {
 	paused *core.Signal[bool]
 	// banner is the notice at the top of the window.
 	banner *core.Signal[banner]
+	// settings is what the app does for every reminder: the default
+	// strength and the quiet hours.
+	settings *core.Signal[domain.Settings]
+	// held are the firings the quiet hours kept back, for the summary
+	// when the night ends.
+	held []missedFiring
+	// wasQuiet is whether the last tick was inside the quiet hours, so
+	// that the tick that leaves them can tell.
+	wasQuiet bool
+	// cardContent, hudContent and fullContent are what the channel
+	// panels show; petMood is what the pet is doing.
+	cardContent *core.Signal[cardData]
+	hudContent  *core.Signal[hudData]
+	fullContent *core.Signal[fullData]
+	petMood     *core.Signal[petMood]
+	// petBreathing flips about once a second to sway the idle pet.
+	petBreathing *core.Signal[bool]
+	// fullArmed says the full-screen window has already taken the
+	// screen, so its content does not take it again on a rebuild.
+	fullArmed bool
+	// settingsOpen says the settings pane is up in the right column.
+	settingsOpen *core.Signal[bool]
+	// cardPanel, hudPanel, fullPanel and petPanel are the windows the
+	// channels keep open, each under its own key.
+	cardPanel *desktop.Window
+	hudPanel  *desktop.Window
+	fullPanel *desktop.Window
+	petPanel  *desktop.Window
 	// askedPermission says the app has already asked the system for
 	// permission to show notifications.
 	askedPermission bool
+	// escalateAfter is how long a card waits before it grows into the
+	// full screen, when the reminder is allowed to. The tests make it
+	// short; the user gets a minute.
+	escalateAfter time.Duration
 }
 
 // newState opens the store and reads what is in it.
@@ -81,14 +114,25 @@ func newState(app *core.Scope) (*state, error) {
 		// The list and the draft hold slices and structs that are not
 		// comparable, so their signals always tell their readers that
 		// something changed.
-		reminders: core.NewSignalFunc(app, []domain.Reminder(nil), func(a, b []domain.Reminder) bool { return false }),
-		draft:     core.NewSignalFunc(app, domain.Reminder{}, func(a, b domain.Reminder) bool { return false }),
-		banner:    core.NewSignalFunc(app, banner{}, func(a, b banner) bool { return false }),
-		filter:    core.NewSignal(app, filterAll),
-		selected:  core.NewSignal(app, ""),
-		editing:   core.NewSignal(app, ""),
-		paused:    core.NewSignal(app, false),
+		reminders:    core.NewSignalFunc(app, []domain.Reminder(nil), func(a, b []domain.Reminder) bool { return false }),
+		draft:        core.NewSignalFunc(app, domain.Reminder{}, func(a, b domain.Reminder) bool { return false }),
+		banner:       core.NewSignalFunc(app, banner{}, func(a, b banner) bool { return false }),
+		settings:     core.NewSignal(app, domain.DefaultSettings()),
+		cardContent:  core.NewSignalFunc(app, cardData{}, func(a, b cardData) bool { return false }),
+		hudContent:   core.NewSignalFunc(app, hudData{}, func(a, b hudData) bool { return false }),
+		fullContent:  core.NewSignalFunc(app, fullData{}, func(a, b fullData) bool { return false }),
+		petMood:      core.NewSignalFunc(app, petMood{Mood: "idle"}, func(a, b petMood) bool { return false }),
+		petBreathing: core.NewSignal(app, false),
+		settingsOpen: core.NewSignal(app, false),
+		filter:       core.NewSignal(app, filterAll),
+		selected:     core.NewSignal(app, ""),
+		editing:      core.NewSignal(app, ""),
+		paused:       core.NewSignal(app, false),
+		// A card waits a minute before it takes the screen, if the
+		// reminder is allowed to.
+		escalateAfter: time.Minute,
 	}
+	st.loadSettings()
 	list, err := s.ListReminders()
 	if err != nil {
 		return nil, err
@@ -180,7 +224,8 @@ func (s *state) selectedReminder() (domain.Reminder, bool) {
 }
 
 // newReminder opens the editor on a reminder being made: an hour from
-// now, enabled, reaching the user by a system notification.
+// now, enabled, reaching the user by a system notification, allowed to
+// interrupt as far as the settings let a new reminder.
 func (s *state) newReminder() {
 	at := s.now().Add(time.Hour).Truncate(time.Minute)
 	s.draft.Set(domain.Reminder{
@@ -189,7 +234,7 @@ func (s *state) newReminder() {
 		Note:     "",
 		Rule:     domain.RuleSpec{Kind: domain.KindOnce, At: at.UTC()},
 		Channels: []string{"system_notification", "notification_actions"},
-		MaxLevel: domain.LevelInterrupt,
+		MaxLevel: s.settings.Get().DefaultMaxLevel,
 		Enabled:  true,
 	})
 	s.editing.Set("new")
@@ -309,6 +354,11 @@ func (s *state) setPaused(paused bool) {
 // The moment is the one the reminder was queued for, which the scheduler
 // knows and the app does not have to guess.
 //
+// Each channel the reminder names delivers at the quieter of what the
+// channel does and what the reminder is allowed; inside the quiet hours
+// anything louder than silence is held for the summary when the night
+// ends.
+//
 // A test fire shows the reminder without marking it done, so that the
 // user can see what it looks like and the reminder still comes.
 //
@@ -330,35 +380,23 @@ func (s *state) fire(r domain.Reminder, at time.Time, test bool) {
 		channels = []string{"system_notification"}
 	}
 
+	settings := s.settings.Get()
+	delivered, held := 0, 0
+	deliveredBy := ""
 	for _, id := range channels {
-		switch id {
-		case "system_notification":
-			s.askPermission()
-			note := platform.Notification{
-				ID:    s.notificationID(r, at),
-				Title: title,
-				Body:  body,
+		ch, ok := domain.ChannelByID(id)
+		if !ok {
+			continue
+		}
+		if settings.DeliveryFor(ch, r, now) == domain.Hold {
+			held++
+			continue
+		}
+		if s.deliver(id, r, at, title, body, late) {
+			delivered++
+			if deliveredBy == "" {
+				deliveredBy = id
 			}
-			// The buttons ride on the notification itself: a second
-			// notification would only replace the first.
-			if r.HasChannel("notification_actions") {
-				note.Actions = []platform.Action{
-					{ID: actionSnooze, Title: "推迟 10 分钟"},
-					{ID: actionDone, Title: "完成"},
-				}
-			}
-			if err := platform.ShowNotification(s.app, note); err != nil {
-				s.showBanner("通知没有发出", err.Error(), "error")
-			}
-		case "app_toast":
-			tone := "info"
-			if late {
-				tone = "warn"
-			}
-			s.showBanner(title, body, tone)
-		case "badge":
-			// The badge counts what is waiting; the scheduler keeps it in
-			// step rather than a fire.
 		}
 	}
 
@@ -366,27 +404,25 @@ func (s *state) fire(r domain.Reminder, at time.Time, test bool) {
 		return
 	}
 
-	// The reminder has been delivered. A one-time rule is done; a
-	// repeating one is not.
+	if held > 0 {
+		s.holdFiring(r, at, now)
+	}
+
+	// The reminder has been delivered where it was allowed. A one-time
+	// rule is done; a repeating one is not.
 	r.FiredAt = now
 	r.UpdatedAt = now
 	if err := s.store.SaveReminder(r); err != nil {
 		s.showBanner("记录失败", err.Error(), "error")
 	}
 	status := store.StatusFired
-	if late {
+	switch {
+	case delivered == 0 && held > 0:
+		status = store.StatusSkipped
+	case late:
 		status = store.StatusMissed
 	}
-	if err := s.store.RecordOccurrence(store.Occurrence{
-		ID:          s.newID(),
-		ReminderID:  r.ID,
-		ScheduledAt: at,
-		FiredAt:     now,
-		Status:      status,
-		Channel:     "system_notification",
-	}); err != nil {
-		s.showBanner("记录失败", err.Error(), "error")
-	}
+	s.recordOccurrenceIn(r, at, now, status, deliveredBy)
 	if r.Rule.IsRepeating() {
 		// It comes back at its next firing.
 		s.sched.Upsert(r, now)
@@ -394,6 +430,58 @@ func (s *state) fire(r domain.Reminder, at time.Time, test bool) {
 		s.sched.Remove(r.ID)
 	}
 	s.reload()
+}
+
+// deliver sends a reminder through one channel, and says whether it
+// went. A channel that delivers nothing on its own — the badge counts
+// what is waiting — reports true all the same.
+func (s *state) deliver(id string, r domain.Reminder, at time.Time, title, body string, late bool) bool {
+	switch id {
+	case "system_notification", "notification_actions":
+		// The buttons ride on the notification itself: a second
+		// notification would only replace the first.
+		s.askPermission()
+		note := platform.Notification{
+			ID:    s.notificationID(r, at),
+			Title: title,
+			Body:  body,
+		}
+		if r.HasChannel("notification_actions") {
+			note.Actions = []platform.Action{
+				{ID: actionSnooze, Title: "推迟 10 分钟"},
+				{ID: actionDone, Title: "完成"},
+			}
+		}
+		if err := platform.ShowNotification(s.app, note); err != nil {
+			s.showBanner("通知没有发出", err.Error(), "error")
+			return false
+		}
+		return true
+	case "app_toast":
+		tone := "info"
+		if late {
+			tone = "warn"
+		}
+		s.showBanner(title, body, tone)
+		return true
+	case "desktop_card":
+		s.showCard(r, at, title, body)
+		return true
+	case "hud":
+		s.showHUD(title, body)
+		return true
+	case "fullscreen":
+		s.showFullscreen(r, at, title, body)
+		return true
+	case "desktop_pet":
+		s.petAlert(r, title, body)
+		return true
+	case "badge":
+		// The badge counts what is waiting; the scheduler keeps it in
+		// step rather than a fire.
+		return true
+	}
+	return false
 }
 
 // notificationID is the name the app gives a notification.
@@ -591,8 +679,11 @@ func (s *state) updateBadge() {
 	platform.SetBadge(s.app, pending)
 }
 
-// tick fires what is due, and keeps the badge and the tray in step.
+// tick fires what is due, and keeps the badge and the tray in step. It
+// also watches the quiet hours, so that the tick that leaves the night
+// can say what was held back in it.
 func (s *state) tick(now time.Time) {
+	s.watchQuietHours(now)
 	if s.paused.Get() {
 		return
 	}

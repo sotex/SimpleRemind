@@ -119,17 +119,25 @@ func (s *state) sidebarItem(cx *core.Scope, id, label string, icon func() *core.
 	}
 }
 
-// sidebarFooter holds the app's one switch that touches everything.
+// sidebarFooter holds the app's one switch that touches everything,
+// and the door to the settings.
 func (s *state) sidebarFooter(cx *core.Scope) core.Node {
 	return core.View{
 		TestID: "sidebar-footer",
-		Style:  core.Style{Padding: core.All(12)},
+		Style:  core.Style{Padding: core.All(12), Gap: 10},
 		Children: []core.Node{
 			ui.Switch{
 				Checked:  s.paused.Get,
 				OnChange: s.setPaused,
 				Label:    "暂停全部提醒",
 				TestID:   "pause-all",
+			},
+			ui.Button{
+				Text:    "设置",
+				Icon:    lucide.Settings,
+				Variant: ui.ButtonGhost,
+				OnPress: s.toggleSettings,
+				TestID:  "open-settings",
 			},
 		},
 	}

@@ -10,10 +10,16 @@ import (
 
 // startApp runs the app in the test's harness, with a clock the test
 // moves by hand.
+//
+// The harness needs the app's platform named: without one it runs
+// headless in no window at all, where the channels' cards, banners,
+// pet and full screen cannot come up. The app is a Windows app, so the
+// tests say Windows.
 func startApp(t *testing.T, start time.Time) (*nsgotest.App, *core.ManualClock) {
 	t.Helper()
 	clock := core.NewManualClock(start)
-	app := nsgotest.StartApp(t, App, nsgotest.Clock(clock))
+	app := nsgotest.StartApp(t, App, nsgotest.Clock(clock),
+		nsgotest.Environment(core.Environment{OS: core.OSWindows}))
 	// The window is a desktop's size: the app shows its three columns
 	// side by side, and a narrow window would show one at a time.
 	app.Resize(1200, 800)

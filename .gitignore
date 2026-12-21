@@ -16,3 +16,4 @@ Thumbs.db
 
 # 工作台记忆（本地私有）
 /.workbuddy/
+/build/

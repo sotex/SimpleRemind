@@ -126,10 +126,14 @@ func (s *state) rowSubtitle(r domain.Reminder) string {
 // otherwise.
 func (s *state) rightPane(cx *core.Scope) core.Node {
 	return core.Dynamic(func(cx *core.Scope) core.Node {
-		if s.editing.Get() != "" {
+		switch {
+		case s.settingsOpen.Get():
+			return s.settingsView(cx)
+		case s.editing.Get() != "":
 			return s.editor(cx)
+		default:
+			return s.detail(cx)
 		}
-		return s.detail(cx)
 	})
 }
 
