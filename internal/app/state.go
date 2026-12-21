@@ -95,6 +95,15 @@ type state struct {
 	// the selected calendar.
 	newCalendarDate  *core.Signal[string]
 	newCalendarLabel *core.Signal[string]
+	// smartInput is the phrase or expression typed into the editor's
+	// quick input; parsedRules are the readings the parser found.
+	smartInput  *core.Signal[string]
+	parsedRules *core.Signal[[]parsedRule]
+	// transferText is the JSON shown by export and read by import
+	// in the settings pane; transferStatus reports what the last
+	// such action did, next to the buttons.
+	transferText   *core.Signal[string]
+	transferStatus *core.Signal[string]
 	// cardPanel, hudPanel, fullPanel and petPanel are the windows the
 	// channels keep open, each under its own key.
 	cardPanel *desktop.Window
@@ -139,6 +148,10 @@ func newState(app *core.Scope) (*state, error) {
 		selectedCalendar: core.NewSignal(app, ""),
 		newCalendarDate:  core.NewSignal(app, ""),
 		newCalendarLabel: core.NewSignal(app, ""),
+		smartInput:       core.NewSignal(app, ""),
+		parsedRules:      core.NewSignalFunc(app, []parsedRule(nil), func(a, b []parsedRule) bool { return false }),
+		transferText:     core.NewSignal(app, ""),
+		transferStatus:   core.NewSignal(app, ""),
 		filter:           core.NewSignal(app, filterAll),
 		selected:         core.NewSignal(app, ""),
 		editing:          core.NewSignal(app, ""),

@@ -87,6 +87,43 @@ func (s *state) settingsView(cx *core.Scope) core.Node {
 				Content:   "时段可以跨过零点：从 23:00 到 08:00，管的是整个夜里。",
 				StyleFunc: func() core.Style { return ui.TypeCaption.Merge(core.Style{Color: colors.Muted()}) },
 			},
+			core.View{
+				TestID: "transfer-panel",
+				Style:  core.Style{Gap: 8, Margin: core.Symmetric(8, 0)},
+				Children: []core.Node{
+					core.Text{Content: "导入和导出", Style: ui.TypeLabel},
+					core.Text{
+						Content:   "JSON 便于阅读和手工修改；完整备份请用数据文件的 VACUUM INTO 导出。规则是事实，cron / RRULE 只是派生视图。",
+						StyleFunc: func() core.Style { return ui.TypeCaption.Merge(core.Style{Color: colors.Muted()}) },
+					},
+					core.View{
+						Style: core.Style{Direction: core.Row, Gap: 8},
+						Children: []core.Node{
+							ui.Button{
+								Text: "导出 JSON", Variant: ui.ButtonSecondary, Size: ui.SizeSmall,
+								OnPress: s.exportJSON, TestID: "export-json",
+							},
+							ui.Button{
+								Text: "导入 JSON", Variant: ui.ButtonSecondary, Size: ui.SizeSmall,
+								OnPress: s.importJSON, TestID: "import-json",
+							},
+						},
+					},
+					core.Text{
+						ContentFunc: s.transferStatus.Get,
+						StyleFunc: func() core.Style {
+							return ui.TypeCaption.Merge(core.Style{Color: colors.Muted()})
+						},
+					},
+					ui.Input{
+						Value:       s.transferText.Get,
+						OnChange:    s.transferText.Set,
+						Placeholder: "导出的 JSON 会出现在这里；导入时把 JSON 粘到这里。",
+						Multiline:   true,
+						TestID:      "field-transfer",
+					},
+				},
+			},
 		},
 	}
 }

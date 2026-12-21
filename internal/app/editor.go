@@ -37,8 +37,9 @@ func (s *state) editor(cx *core.Scope) core.Node {
 
 					ui.FormSection{
 						Title:  "时间",
-						Footer: "选好规则后，下面会列出接下来会提醒的几次。",
+						Footer: "可以直接说一句话，或用下面的可视化控件；改完下面会列出接下来会提醒的几次。",
 						Children: []core.Node{
+							s.smartInputPanel(cx),
 							s.ruleBuilder(cx),
 						},
 					},
