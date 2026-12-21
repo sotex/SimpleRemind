@@ -218,8 +218,8 @@ func (s *state) saveDraft() {
 		s.showBanner("还差一个标题", "提醒需要一个名字。", "warn")
 		return
 	}
-	if d.Rule.Moment().IsZero() {
-		s.showBanner("还差一个时间", "提醒需要一个时间。", "warn")
+	if err := validateRule(d.Rule); err != "" {
+		s.showBanner("还差一个时间", err, "warn")
 		return
 	}
 	if len(d.Channels) == 0 {
@@ -306,11 +306,17 @@ func (s *state) setPaused(paused bool) {
 
 // fire delivers a reminder now.
 //
+// The moment is the one the reminder was queued for, which the scheduler
+// knows and the app does not have to guess.
+//
 // A test fire shows the reminder without marking it done, so that the
 // user can see what it looks like and the reminder still comes.
-func (s *state) fire(r domain.Reminder, test bool) {
+//
+// A repeating rule is not done when it fires: it comes back at its next
+// firing, and the time it last fired is written down rather than used
+// to stop it.
+func (s *state) fire(r domain.Reminder, at time.Time, test bool) {
 	now := s.now()
-	at := r.Rule.Moment()
 	late := !at.IsZero() && now.After(at.Add(time.Minute))
 
 	title := r.Title
@@ -329,7 +335,7 @@ func (s *state) fire(r domain.Reminder, test bool) {
 		case "system_notification":
 			s.askPermission()
 			note := platform.Notification{
-				ID:    notificationPrefix + r.ID,
+				ID:    s.notificationID(r, at),
 				Title: title,
 				Body:  body,
 			}
@@ -360,7 +366,8 @@ func (s *state) fire(r domain.Reminder, test bool) {
 		return
 	}
 
-	// The reminder has been delivered: it does not come again.
+	// The reminder has been delivered. A one-time rule is done; a
+	// repeating one is not.
 	r.FiredAt = now
 	r.UpdatedAt = now
 	if err := s.store.SaveReminder(r); err != nil {
@@ -380,20 +387,78 @@ func (s *state) fire(r domain.Reminder, test bool) {
 	}); err != nil {
 		s.showBanner("记录失败", err.Error(), "error")
 	}
-	s.sched.Remove(r.ID)
+	if r.Rule.IsRepeating() {
+		// It comes back at its next firing.
+		s.sched.Upsert(r, now)
+	} else {
+		s.sched.Remove(r.ID)
+	}
 	s.reload()
 }
 
+// notificationID is the name the app gives a notification.
+//
+// The system replaces a notification that has the same name as one it
+// already shows, so a repeating rule's notifications are named after the
+// moment they are for. Without that, the second day of a daily reminder
+// would silently take the place of the first, and the user would never
+// see it.
+func (s *state) notificationID(r domain.Reminder, at time.Time) string {
+	if !r.Rule.IsRepeating() {
+		return notificationPrefix + r.ID
+	}
+	return notificationPrefix + r.ID + "@" + strconv.FormatInt(at.Unix(), 36)
+}
+
+// reminderIDFromNotification reads the reminder back out of a notification
+// name.
+//
+// A repeating rule's notification carries the moment it was for, so that
+// two firings do not take each other's place. That suffix is not part of
+// the reminder's id and has to come off before the reminder is looked up.
+func reminderIDFromNotification(name string) string {
+	id := strings.TrimPrefix(name, notificationPrefix)
+	if at := strings.LastIndex(id, "@"); at >= 0 {
+		id = id[:at]
+	}
+	return id
+}
+
+// firesAt is the moment a reminder fires at, for a reminder shown to the
+// user outside the scheduler's own firing.
+//
+// A one-time rule names its moment. A repeating rule does not, so the
+// moment is the next one it will fire at.
+func (s *state) firesAt(r domain.Reminder, now time.Time) time.Time {
+	if at := r.Rule.Moment(); !at.IsZero() {
+		return at
+	}
+	if at, ok := r.Rule.Next(now); ok {
+		return at
+	}
+	return time.Time{}
+}
+
 // snooze puts a reminder off for a while.
+//
+// A one-time reminder moves to a new moment. A repeating one keeps its
+// rule and skips the firing that is coming: the rule itself would bring
+// it back tomorrow, and moving the whole rule would change what it
+// means.
 func (s *state) snooze(id string, by time.Duration) {
 	r, ok := s.find(id)
 	if !ok {
 		return
 	}
-	r.Rule.At = s.now().Add(by).UTC()
+	now := s.now()
+	if r.Rule.IsRepeating() {
+		s.skipNext(r, by)
+		return
+	}
+	r.Rule.At = now.Add(by).UTC()
 	r.FiredAt = time.Time{}
 	r.Enabled = true
-	r.UpdatedAt = s.now()
+	r.UpdatedAt = now
 	if err := s.store.SaveReminder(r); err != nil {
 		s.showBanner("推迟失败", err.Error(), "error")
 		return
@@ -406,9 +471,53 @@ func (s *state) snooze(id string, by time.Duration) {
 	}); err != nil {
 		s.showBanner("记录失败", err.Error(), "error")
 	}
-	s.sched.Upsert(r, s.now())
+	s.sched.Upsert(r, now)
 	s.reload()
-	s.showBanner("已推迟", domain.FormatMoment(s.now(), r.Rule.Moment()), "info")
+	s.showBanner("已推迟", domain.FormatMoment(now, r.Rule.Moment()), "info")
+}
+
+// skipNext puts off the firing of a repeating rule that is coming.
+//
+// The rule is not changed: it fires again at its next time after the
+// one that was skipped.
+func (s *state) skipNext(r domain.Reminder, by time.Duration) {
+	now := s.now()
+	next, ok := r.Rule.Next(now)
+	if !ok {
+		s.showBanner("这条规则不再触发", "", "warn")
+		return
+	}
+	// The firing that was coming is the one after the next time: the
+	// rule waits until then, and the skipped one is written down.
+	after := next
+	for i := 0; i < 1000; i++ {
+		later, ok := r.Rule.Next(after)
+		if !ok {
+			break
+		}
+		after = later
+		if later.After(next.Add(by)) {
+			break
+		}
+	}
+	if err := s.store.RecordOccurrence(store.Occurrence{
+		ID:          s.newID(),
+		ReminderID:  r.ID,
+		ScheduledAt: next,
+		Status:      store.StatusSnoozed,
+	}); err != nil {
+		s.showBanner("记录失败", err.Error(), "error")
+	}
+	r.UpdatedAt = now
+	if err := s.store.SaveReminder(r); err != nil {
+		s.showBanner("推迟失败", err.Error(), "error")
+		return
+	}
+	// The rule waits until after the moment it would have fired.
+	until := next.Add(by)
+	s.sched.Upsert(r, until)
+	s.reload()
+	s.showBanner("已推迟这一次", domain.FormatMoment(now, next), "info")
 }
 
 // complete marks a reminder as dealt with.
@@ -447,7 +556,7 @@ func (s *state) askPermission() {
 // onNotificationAction is what the user chose in a notification: the
 // "推迟" or "完成" button.
 func (s *state) onNotificationAction(r platform.ActionResponse) {
-	id := strings.TrimPrefix(r.NotificationID, notificationPrefix)
+	id := reminderIDFromNotification(r.NotificationID)
 	if id == "" {
 		return
 	}
@@ -462,7 +571,7 @@ func (s *state) onNotificationAction(r platform.ActionResponse) {
 // onNotificationPress is the user clicking a notification: the app comes
 // up with the reminder it was about.
 func (s *state) onNotificationPress(id string) {
-	if rid := strings.TrimPrefix(id, notificationPrefix); rid != "" {
+	if rid := reminderIDFromNotification(id); rid != "" {
 		s.selected.Set(rid)
 	}
 	s.showMainWindow()
@@ -487,9 +596,9 @@ func (s *state) tick(now time.Time) {
 	if s.paused.Get() {
 		return
 	}
-	due := s.sched.Due(now)
-	for _, r := range due {
-		s.fire(r, false)
+	due := s.sched.DueAt(now)
+	for _, f := range due {
+		s.fire(f.Reminder, f.At, false)
 	}
 	s.updateBadge()
 }

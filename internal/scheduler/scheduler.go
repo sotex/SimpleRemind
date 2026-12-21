@@ -57,42 +57,88 @@ func (s *Scheduler) Remove(id string) {
 
 // put is one reminder's entry, when it is due. The caller holds the lock.
 //
-// A reminder whose moment has passed is still queued: the app was closed
-// when it was due, and the user is owed the reminder, late rather than
-// not at all.
+// A one-time rule whose moment has passed is still queued: the app was
+// closed when it was due, and the user is owed the reminder, late rather
+// than not at all.
 //
-// A reminder that has already fired is not queued again: it has been
+// A rule that has already fired is not queued again: it has been
 // delivered, and putting it back would fire it over and over.
+//
+// A repeating rule is queued at its next firing, and re-queued when it
+// fires: it comes back until its end.
 func (s *Scheduler) put(r domain.Reminder, now time.Time) {
 	if !r.Enabled {
 		delete(s.dueAt, r.ID)
 		return
 	}
-	if !r.FiredAt.IsZero() {
-		delete(s.dueAt, r.ID)
+	if !r.Rule.IsRepeating() {
+		if !r.FiredAt.IsZero() {
+			delete(s.dueAt, r.ID)
+			return
+		}
+		at := r.Rule.Moment()
+		if at.IsZero() {
+			delete(s.dueAt, r.ID)
+			return
+		}
+		s.dueAt[r.ID] = entry{reminder: r, at: at}
 		return
 	}
-	at := r.Rule.Moment()
-	if at.IsZero() {
+	// A repeating rule that has fired still comes back, so the time it
+	// last fired does not stop it.
+	at, ok := r.Rule.Next(now)
+	if !ok {
 		delete(s.dueAt, r.ID)
 		return
 	}
 	s.dueAt[r.ID] = entry{reminder: r, at: at}
 }
 
-// Due takes the reminders whose time has come and removes them from the
-// queue: a one-time reminder does not fire again on its own.
+// Due takes the reminders whose time has come.
+//
+// A one-time reminder does not fire again on its own; a repeating one is
+// queued at its next firing, so that it comes back.
 func (s *Scheduler) Due(now time.Time) []domain.Reminder {
+	firing := s.DueAt(now)
+	out := make([]domain.Reminder, 0, len(firing))
+	for _, f := range firing {
+		out = append(out, f.Reminder)
+	}
+	return out
+}
+
+// Firing is a reminder and the moment it was due.
+//
+// The moment is what the reminder was queued for, which is not always the
+// moment it is delivered at: the app may have been asleep, or busy.
+type Firing struct {
+	Reminder domain.Reminder
+	At       time.Time
+}
+
+// DueAt takes the reminders whose time has come, with the moment each of
+// them was due.
+//
+// It is what the app fires from: the moment the reminder was queued for is
+// the one the user was promised, so the notification says that, and the
+// occurrence is written down against it.
+func (s *Scheduler) DueAt(now time.Time) []Firing {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var due []domain.Reminder
+	var due []Firing
 	for id, e := range s.dueAt {
 		if !e.at.After(now) {
-			due = append(due, e.reminder)
+			due = append(due, Firing{Reminder: e.reminder, At: e.at})
+			if e.reminder.Rule.IsRepeating() {
+				if next, ok := e.reminder.Rule.Next(now); ok {
+					s.dueAt[id] = entry{reminder: e.reminder, at: next}
+					continue
+				}
+			}
 			delete(s.dueAt, id)
 		}
 	}
-	sort.Slice(due, func(i, j int) bool { return due[i].Rule.At.Before(due[j].Rule.At) })
+	sort.Slice(due, func(i, j int) bool { return due[i].At.Before(due[j].At) })
 	return due
 }
 

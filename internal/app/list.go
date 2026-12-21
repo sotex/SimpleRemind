@@ -2,6 +2,7 @@ package app
 
 import (
 	"strings"
+	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
@@ -84,7 +85,7 @@ func (s *state) row(cx *core.Scope, r domain.Reminder) core.Node {
 				Text:    "试提醒",
 				Variant: ui.ButtonGhost,
 				Size:    ui.SizeSmall,
-				OnPress: func() { s.fire(r, true) },
+				OnPress: func() { s.fire(r, s.firesAt(r, s.now()), true) },
 				TestID:  "test-" + r.ID,
 			},
 			ui.IconButton{
@@ -100,18 +101,19 @@ func (s *state) row(cx *core.Scope, r domain.Reminder) core.Node {
 // rowSubtitle is the line under a reminder's title: when it fires, and
 // how it says so.
 func (s *state) rowSubtitle(r domain.Reminder) string {
-	at := r.Rule.Moment()
+	now := s.now()
+	at, ok := r.NextAt(now)
 	moment := "未设置时间"
-	if !at.IsZero() {
-		moment = domain.FormatMoment(s.now(), at)
+	if ok {
+		moment = domain.FormatMoment(now, at)
 	}
 	parts := []string{moment}
-	if !r.FiredAt.IsZero() {
+	if !r.Rule.IsRepeating() && !r.FiredAt.IsZero() {
 		parts = append(parts, "已触发")
 	} else if !r.Enabled {
 		parts = append(parts, "已暂停")
-	} else if at.IsZero() || !at.After(s.now()) {
-		parts = append(parts, "已过期")
+	} else if !ok {
+		parts = append(parts, "不再触发")
 	}
 	if names := r.ChannelNames(); len(names) > 0 {
 		parts = append(parts, names[0])
@@ -138,15 +140,19 @@ func (s *state) testNext() {
 		s.showBanner("没有提醒可试", "先新建一条提醒。", "warn")
 		return
 	}
-	soonest, soonestAt := list[0], list[0].Rule.Moment()
+	now := s.now()
+	soonest, soonestAt := list[0], time.Time{}
+	if at, ok := list[0].NextAt(now); ok {
+		soonestAt = at
+	}
 	for _, r := range list {
-		at := r.Rule.Moment()
-		if at.IsZero() {
+		at, ok := r.NextAt(now)
+		if !ok {
 			continue
 		}
 		if soonestAt.IsZero() || at.Before(soonestAt) {
 			soonest, soonestAt = r, at
 		}
 	}
-	s.fire(soonest, true)
+	s.fire(soonest, soonestAt, true)
 }

@@ -37,12 +37,15 @@ func (s *state) editor(cx *core.Scope) core.Node {
 
 					ui.FormSection{
 						Title:  "时间",
-						Footer: "M1 只支持一次性的定点提醒。周期、工作日与农历规则随规则引擎一起到来。",
+						Footer: "选好规则后，下面会列出接下来会提醒的几次。",
 						Children: []core.Node{
-							ui.FormRow{Title: "日期", Control: s.dateField()},
-							ui.FormRow{Title: "时刻", Control: s.timeField()},
+							s.ruleBuilder(cx),
 						},
 					},
+
+					ui.FormSection{Title: "触发预览", Children: []core.Node{
+						s.previewPanel(cx),
+					}},
 
 					ui.FormSection{Title: "提醒方式", Children: s.channelRows()},
 

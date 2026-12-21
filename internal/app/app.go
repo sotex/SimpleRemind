@@ -96,7 +96,7 @@ func (s *state) start(cx *core.Scope) {
 	var arm func()
 	arm = func() {
 		cx.AfterFunc(time.Second, func() {
-			s.tick(time.Now())
+			s.tick(s.now())
 			arm()
 		})
 	}
@@ -106,7 +106,7 @@ func (s *state) start(cx *core.Scope) {
 // tidy clears out what the app no longer keeps: the occurrences older
 // than a month, since the app shows no history.
 func (s *state) tidy() {
-	if err := s.store.CleanupOccurrences(time.Now().AddDate(0, 0, -30)); err != nil {
+	if err := s.store.CleanupOccurrences(s.now().AddDate(0, 0, -30)); err != nil {
 		s.showBanner("清理失败", err.Error(), "error")
 	}
 }

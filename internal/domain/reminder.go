@@ -127,23 +127,11 @@ type RuleSpec struct {
 	Timezone  string     `json:"timezone,omitempty"`
 	CatchUp   string     `json:"catchUp,omitempty"`
 	JitterSec int        `json:"jitterSec,omitempty"`
-}
-
-// Next is when the rule fires after the given moment, and whether it
-// fires at all. Every kind answers it the same way, so what the preview
-// shows and what the scheduler waits for cannot disagree.
-func (r RuleSpec) Next(after time.Time) (time.Time, bool) {
-	switch r.Kind {
-	case KindOnce:
-		if r.At.IsZero() || !r.At.After(after) {
-			return time.Time{}, false
-		}
-		return r.At, true
-	default:
-		// The repeating kinds arrive with the rule engine; until then
-		// only a one-time rule fires.
-		return time.Time{}, false
-	}
+	// CronExpr is the cron expression of a cron rule, and RRuleExpr is
+	// the recurrence rule of an RRULE rule. They are the rule's own
+	// wording for those two kinds, not a view of another kind.
+	CronExpr  string `json:"cronExpr,omitempty"`
+	RRuleExpr string `json:"rruleExpr,omitempty"`
 }
 
 // Moment is when the rule is set to fire, for the kinds that name a
@@ -160,36 +148,124 @@ func (r RuleSpec) Moment() time.Time {
 }
 
 // Describe is the rule in a phrase, for the list and the tray.
+//
+// The phrase says what the rule means, not how it is stored: a rule
+// that fires every half hour inside a window says so, and a rule that
+// names a working day says "工作日" rather than spelling out the
+// calendar that decides it.
+//
+// It reads the wall clock; an app that keeps its own clock asks
+// DescribeAt instead.
 func (r RuleSpec) Describe() string {
+	return r.DescribeAt(time.Now())
+}
+
+// DescribeAt is the rule in a phrase, with the moment the phrase is
+// written at.
+//
+// Only a one-time rule's phrase depends on the moment: it says whether
+// the rule fires today, tomorrow, or on some later day.
+func (r RuleSpec) DescribeAt(now time.Time) string {
 	switch r.Kind {
 	case KindOnce:
 		if r.At.IsZero() {
 			return "未设置时间"
 		}
-		return "一次 · " + FormatMoment(time.Now(), r.At)
+		return "一次 · " + FormatMoment(now, r.At)
 	case KindInterval:
-		if r.Interval != nil {
-			return fmt.Sprintf("每 %d %s", r.Interval.N, unitName(r.Interval.Unit))
+		if r.Interval == nil {
+			return "间隔"
 		}
-		return "间隔"
+		phrase := fmt.Sprintf("每 %d %s", r.Interval.N, unitName(r.Interval.Unit))
+		// A rule that counts from an anchor says when it counts from:
+		// "every two days" means different days depending on where it
+		// starts, and "every thirty minutes" a different phase.
+		if r.AnchorAt != nil {
+			anchor := r.AnchorAt.Local()
+			switch r.Interval.Unit {
+			case "minute", "hour":
+				phrase += fmt.Sprintf("（自 %s 起）", anchor.Format("15:04"))
+			default:
+				phrase += fmt.Sprintf("（自 %s 起）", anchor.Format("01-02 15:04"))
+			}
+		}
+		return phrase + r.describeWindow()
 	case KindDaily:
-		return "每天 " + joinTimes(r.ByTimes)
+		return "每天 " + joinTimes(r.ByTimes) + r.describeDays()
 	case KindWeekly:
-		return "每周 " + joinTimes(r.ByTimes)
+		return "每周" + describeWeekdays(r.ByWeekdays) + " " + joinTimes(r.ByTimes)
 	case KindMonthly:
-		return "每月 " + joinTimes(r.ByTimes)
+		return "每月" + describeMonthDays(r.ByMonthDays) + " " + joinTimes(r.ByTimes)
 	case KindWorkday:
 		return "工作日 " + joinTimes(r.ByTimes)
 	case KindLunarYearly:
 		if r.Lunar != nil {
-			return fmt.Sprintf("每年农历 %d 月 %d 日", r.Lunar.Month, r.Lunar.Day)
+			prefix := "每年农历"
+			if r.Lunar.Leap {
+				prefix = "每年闰农历"
+			}
+			return fmt.Sprintf("%s %d 月 %d 日", prefix, r.Lunar.Month, r.Lunar.Day)
 		}
 		return "农历"
-	case KindCron, KindRRule:
-		return string(r.Kind)
+	case KindCron:
+		if expr := strings.TrimSpace(r.CronExpr); expr != "" {
+			return "cron " + expr
+		}
+		return "cron"
+	case KindRRule:
+		if r.RRuleExpr != "" {
+			return "重复规则 " + r.RRuleExpr
+		}
+		return "重复规则"
 	default:
 		return string(r.Kind)
 	}
+}
+
+// describeWindow is the part of the day a rule fires in, in a phrase.
+func (r RuleSpec) describeWindow() string {
+	if r.Window == nil || r.Window.Start == "" || r.Window.End == "" {
+		return ""
+	}
+	return fmt.Sprintf("（%s–%s）", r.Window.Start, r.Window.End)
+}
+
+// describeDays is the days of the week a rule fires on, in a phrase.
+func (r RuleSpec) describeDays() string {
+	if len(r.ByWeekdays) == 0 {
+		return ""
+	}
+	return " " + describeWeekdays(r.ByWeekdays)
+}
+
+// describeWeekdays is a list of days of the week in a phrase.
+func describeWeekdays(days []int) string {
+	if len(days) == 0 {
+		return ""
+	}
+	names := [...]string{"一", "二", "三", "四", "五", "六", "日"}
+	var parts []string
+	for _, d := range days {
+		if d >= 1 && d <= 7 {
+			parts = append(parts, names[d-1])
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return strings.Join(parts, "、")
+}
+
+// describeMonthDays is a list of days of the month in a phrase.
+func describeMonthDays(days []int) string {
+	if len(days) == 0 {
+		return ""
+	}
+	var parts []string
+	for _, d := range days {
+		parts = append(parts, fmt.Sprint(d))
+	}
+	return strings.Join(parts, "、") + " 号"
 }
 
 // unitName is an interval unit's Chinese name.
@@ -249,6 +325,26 @@ func (r Reminder) Next(after time.Time) (time.Time, bool) {
 	return r.Rule.Next(after)
 }
 
+// NextAt is when the reminder next fires, and whether it fires at all.
+//
+// A one-time reminder whose moment has passed has no next firing, but it
+// is still owed: the app delivers it late rather than dropping it. This
+// is the question the list and the tray ask, so that a reminder waiting
+// to be delivered still shows a time.
+func (r Reminder) NextAt(after time.Time) (time.Time, bool) {
+	if !r.Enabled {
+		return time.Time{}, false
+	}
+	if !r.Rule.IsRepeating() {
+		at := r.Rule.Moment()
+		if at.IsZero() {
+			return time.Time{}, false
+		}
+		return at, true
+	}
+	return r.Rule.Next(after)
+}
+
 // HasChannel reports whether the reminder uses the channel.
 func (r Reminder) HasChannel(id string) bool {
 	for _, c := range r.Channels {
@@ -275,14 +371,15 @@ func (r Reminder) ChannelNames() []string {
 // soonest first, the ones without a moment last.
 func SortReminders(list []Reminder) {
 	sort.SliceStable(list, func(i, j int) bool {
-		a, b := list[i].Rule.Moment(), list[j].Rule.Moment()
+		a, aok := list[i].NextAt(time.Time{})
+		b, bok := list[j].NextAt(time.Time{})
 		switch {
-		case a.IsZero() && b.IsZero():
-			return list[i].UpdatedAt.After(list[j].UpdatedAt)
-		case a.IsZero():
-			return false
-		case b.IsZero():
+		case aok && !bok:
 			return true
+		case !aok && bok:
+			return false
+		case !aok && !bok:
+			return list[i].UpdatedAt.After(list[j].UpdatedAt)
 		default:
 			return a.Before(b)
 		}
