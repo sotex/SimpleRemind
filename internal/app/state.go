@@ -47,6 +47,11 @@ type state struct {
 	app   *core.Scope
 	store *store.Store
 	sched *scheduler.Scheduler
+	// profile is the platform the app is on: which channels work here,
+	// and whether the desktop can start the app at login.
+	profile           platform.Profile
+	launchAtLogin     *core.Signal[bool]
+	notificationState *core.Signal[string]
 
 	// reminders is every reminder, in the order the list shows them.
 	reminders *core.Signal[[]domain.Reminder]
@@ -127,9 +132,12 @@ func newState(app *core.Scope) (*state, error) {
 		return nil, err
 	}
 	st := &state{
-		app:   app,
-		store: s,
-		sched: scheduler.New(),
+		app:               app,
+		store:             s,
+		sched:             scheduler.New(),
+		profile:           platform.Detect(app),
+		launchAtLogin:     core.NewSignal(app, false),
+		notificationState: core.NewSignal(app, "尚未询问"),
 		// The list and the draft hold slices and structs that are not
 		// comparable, so their signals always tell their readers that
 		// something changed.
@@ -172,6 +180,13 @@ func newState(app *core.Scope) (*state, error) {
 	domain.SortReminders(list)
 	st.reminders.Set(list)
 	st.sched.Sync(list, st.now())
+	// Read the platform's own state: whether it starts the app at login,
+	// and whether it will let the app show notifications. Both answer
+	// through a callback, so the window fills them in when they arrive.
+	platform.LaunchAtLogin(app, st.launchAtLogin.Set)
+	platform.NotificationPermission(app, func(p core.NotificationPermission) {
+		st.notificationState.Set(platform.NotificationPermissionText(p))
+	})
 	return st, nil
 }
 
@@ -411,6 +426,10 @@ func (s *state) fire(r domain.Reminder, at time.Time, test bool) {
 	if len(channels) == 0 {
 		channels = []string{"system_notification"}
 	}
+	// A channel the platform cannot deliver becomes a notification, so
+	// that a reminder still reaches the user when they move the same
+	// data file from Windows to a Wayland desktop, for example.
+	channels = s.profile.ResolveChannels(channels)
 
 	settings := s.settings.Get()
 	delivered, held := 0, 0

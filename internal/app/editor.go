@@ -8,7 +8,6 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 
 	"github.com/simpleremind/app/internal/domain"
-	"github.com/simpleremind/app/internal/platform"
 )
 
 // editor is the form that makes and changes a reminder.
@@ -150,7 +149,7 @@ func (s *state) timeField() core.Node {
 // each.
 func (s *state) channelRows() []core.Node {
 	var rows []core.Node
-	for _, id := range platform.AvailableChannels() {
+	for _, id := range s.profile.AvailableChannels() {
 		c, ok := domain.ChannelByID(id)
 		if !ok {
 			continue

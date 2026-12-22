@@ -87,6 +87,7 @@ func (s *state) settingsView(cx *core.Scope) core.Node {
 				Content:   "时段可以跨过零点：从 23:00 到 08:00，管的是整个夜里。",
 				StyleFunc: func() core.Style { return ui.TypeCaption.Merge(core.Style{Color: colors.Muted()}) },
 			},
+			s.systemPanel(cx),
 			core.View{
 				TestID: "transfer-panel",
 				Style:  core.Style{Gap: 8, Margin: core.Symmetric(8, 0)},
@@ -122,6 +123,67 @@ func (s *state) settingsView(cx *core.Scope) core.Node {
 						Multiline:   true,
 						TestID:      "field-transfer",
 					},
+				},
+			},
+		},
+	}
+}
+
+// systemPanel is the platform part of the settings: whether the app
+// starts at login, whether notifications can reach the user, and a
+// button to prove it. It also says which tier the app is on and why a
+// channel may be missing from the editor.
+func (s *state) systemPanel(cx *core.Scope) core.Node {
+	colors := ui.ColorsOf(cx)
+	p := s.profile
+	var notes []string
+	notes = append(notes, "当前平台："+p.Tier())
+	if p.IsWayland() {
+		notes = append(notes, "Wayland 由合成器摆放窗口，置顶横幅与全屏接管不可用，会退回为通知。")
+	}
+	return core.View{
+		TestID: "system-panel",
+		Style:  core.Style{Gap: 10, Margin: core.Symmetric(8, 0)},
+		Children: []core.Node{
+			core.Text{Content: "系统与通知", Style: ui.TypeLabel},
+			ui.FormRow{
+				Title:  "开机自启",
+				Detail: "默认关闭；开启后由系统在这个用户登录时启动应用。",
+				Control: ui.Switch{
+					Checked:  s.launchAtLogin.Get,
+					OnChange: s.setLaunchAtLogin,
+					TestID:   "setting-launch",
+				},
+			},
+			ui.FormRow{
+				Title:  "通知权限",
+				Detail: "系统通知渠道需要它；自检会发出一条真实通知。",
+				Control: core.View{
+					Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
+					Children: []core.Node{
+						core.Text{
+							ContentFunc: s.notificationState.Get,
+							StyleFunc: func() core.Style {
+								return ui.TypeCaption.Merge(core.Style{Color: colors.Muted()})
+							},
+						},
+						ui.Button{
+							Text: "通知自检", Variant: ui.ButtonSecondary, Size: ui.SizeSmall,
+							OnPress: s.selfTestNotification, TestID: "notification-selftest",
+						},
+					},
+				},
+			},
+			core.Text{
+				ContentFunc: func() string {
+					out := notes[0]
+					for _, n := range notes[1:] {
+						out += " " + n
+					}
+					return out
+				},
+				StyleFunc: func() core.Style {
+					return ui.TypeCaption.Merge(core.Style{Color: colors.Muted()})
 				},
 			},
 		},

@@ -16,4 +16,20 @@ dev:
 build:
   output: dist
   open: false
-  targets: [windows_x64, macos_arm64, linux_x64]
+  # Tier 1 Windows first, then Tier 2 macOS and Tier 3 Linux. Each
+  # target produces a user-installable package: an .exe installer, a
+  # .dmg, and .deb / .pkg.tar.gz / AppImage.
+  targets: [windows_x64, macos_arm64, macos_x64, linux_x64]
+
+# NSGo signs and packages each target. A macOS build needs Xcode's
+# codesign and runs on a Mac; Windows and Linux packages build on any
+# host. The installer scripts that check for updates read the release
+# repository below — set it when the project has a remote, or the
+# build warns that no install scripts were configured.
+# release:
+#   github: owner/simple-remind
+
+# How the app checks for updates. "direct" reads the release manifest
+# from the repository above; "store" leaves updates to the app store.
+# updates:
+#   channel: direct

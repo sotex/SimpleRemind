@@ -50,21 +50,6 @@ func SetFullScreen(cx *core.Scope, on bool, displayID ...string) {
 // CanPlaceWindows says the app may put a panel at screen coordinates.
 func CanPlaceWindows(cx *core.Scope) bool { return cx.Env().CanPlaceWindows() }
 
-// AvailableChannels are the channels this build can actually deliver.
-// The rest of the catalog waits for its turn.
-func AvailableChannels() []string {
-	return []string{
-		"system_notification",
-		"notification_actions",
-		"app_toast",
-		"desktop_card",
-		"desktop_pet",
-		"hud",
-		"fullscreen",
-		"badge",
-	}
-}
-
 // RegisterHotKey binds a shortcut that works while another app has the
 // focus, and says whether the platform took it. Another app may hold
 // the same shortcut, and the app then carries on without it.
