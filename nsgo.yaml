@@ -2,10 +2,11 @@ name: SimpleRemind
 id: cn.simpleremind.app
 version: 0.1.0
 
-# The app's icon, in the formats the platforms want. The PNG is what
-# Windows and Linux use; macOS wants an .icns or an .icon.
-# icon:
-#   png: assets/Icon.png
+# The app's icon. The PNG is the master NSGo scales from: Windows and
+# Linux get an .ico and PNGs, macOS an .icns, each generated from this
+# one file at build time.
+icon:
+  png: assets/Icon.png
 
 dev:
   # native: this machine's backend; web: the browser.
