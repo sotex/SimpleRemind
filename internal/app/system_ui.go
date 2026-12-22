@@ -31,7 +31,9 @@ func (s *state) refreshNotificationState() {
 // selfTestNotification sends a real notification and refreshes the
 // permission state, so the user can see at once whether reminders will
 // reach them. It asks for permission first when the platform has not
-// been asked yet.
+// been asked yet. The result shows right here in the panel, not in the
+// top banner: the banner sits over the settings' close button, and a
+// notice there left the settings impossible to leave.
 func (s *state) selfTestNotification() {
 	s.askPermission()
 	if err := platform.ShowNotification(s.app, platform.Notification{
@@ -39,9 +41,9 @@ func (s *state) selfTestNotification() {
 		Title: "简单提醒 · 通知自检",
 		Body:  "如果你看到了这条，提醒就能正常送达。",
 	}); err != nil {
-		s.showBanner("通知自检失败", err.Error(), "error")
+		s.selftestStatus.Set("自检失败：" + err.Error())
 		return
 	}
-	s.showBanner("已发出自检通知", "看看系统通知里有没有出现。", "info")
+	s.selftestStatus.Set("已发出一条自检通知，到系统通知里找找它。")
 	s.refreshNotificationState()
 }

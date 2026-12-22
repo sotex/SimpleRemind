@@ -181,13 +181,11 @@ func (s *state) useParsedRule(index int) {
 func (s *state) exportJSON() {
 	data, err := s.store.ExportJSON(s.now())
 	if err != nil {
-		s.showBanner("导出失败", err.Error(), "error")
+		s.transferStatus.Set("导出失败：" + err.Error())
 		return
 	}
 	s.transferText.Set(string(data))
 	s.transferStatus.Set("已导出到下面的文本框，复制保存即可。")
-	s.showBanner("已导出", "文本框里是 JSON，复制保存即可。", "info")
-	fmt.Println("DEBUG banner now:", s.banner.Get().Title)
 }
 
 // importJSON reads the settings pane's text box and writes what it
@@ -196,18 +194,16 @@ func (s *state) exportJSON() {
 func (s *state) importJSON() {
 	text := strings.TrimSpace(s.transferText.Get())
 	if text == "" {
-		s.showBanner("没有可导入的内容", "先把 JSON 粘到文本框里。", "warn")
+		s.transferStatus.Set("先把 JSON 粘到文本框里。")
 		return
 	}
 	result, err := s.store.ImportJSON([]byte(text))
 	if err != nil {
-		s.showBanner("导入失败", err.Error(), "error")
+		s.transferStatus.Set("导入失败：" + err.Error())
 		return
 	}
 	s.reloadCalendars()
 	s.reload()
 	s.transferStatus.Set(fmt.Sprintf("已导入 %d 条提醒，%d 个日历，%d 个日期。",
 		result.Reminders, result.Calendars, result.Days))
-	s.showBanner("已导入", fmt.Sprintf("%d 条提醒，%d 个日历，%d 个日期",
-		result.Reminders, result.Calendars, result.Days), "info")
 }

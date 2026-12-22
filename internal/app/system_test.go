@@ -96,7 +96,29 @@ func TestNotificationSelfTestSends(t *testing.T) {
 	app.Press("id:notification-selftest")
 	app.Settle()
 
-	if !app.Exists("id:banner") {
+	// The result shows in the panel, not across the top of the window.
+	if !app.Exists("text:已发出一条自检通知，到系统通知里找找它。") {
 		t.Errorf("the self-test gave no feedback; window: %v", app.Texts())
+	}
+}
+
+// The self-test must never put a notice across the top of the window:
+// the banner sat where the settings' close button is, and left the
+// settings impossible to leave. Its result now shows in the panel,
+// and the settings keep working.
+func TestSettingsStayUsableAfterSelfTest(t *testing.T) {
+	app, _ := startApp(t, time.Date(2026, 6, 1, 9, 0, 0, 0, time.Local))
+	app.Press("id:open-settings")
+	app.Settle()
+	app.Press("id:notification-selftest")
+	app.Settle()
+
+	if !app.Exists("text:已发出一条自检通知，到系统通知里找找它。") {
+		t.Errorf("the self-test did not report in the panel; window: %v", app.Texts())
+	}
+	app.Press("id:settings-close")
+	app.Settle()
+	if app.Exists("id:settings") {
+		t.Errorf("the settings would not close after a self-test; window: %v", app.Texts())
 	}
 }

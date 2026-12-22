@@ -52,6 +52,12 @@ type state struct {
 	profile           platform.Profile
 	launchAtLogin     *core.Signal[bool]
 	notificationState *core.Signal[string]
+	// selftestStatus is the in-place result of the notification
+	// self-test, shown in the system panel. It deliberately does not
+	// use the top banner: the banner's close button sits where the
+	// settings' own close button is, and a notice there made the
+	// settings impossible to leave.
+	selftestStatus *core.Signal[string]
 
 	// reminders is every reminder, in the order the list shows them.
 	reminders *core.Signal[[]domain.Reminder]
@@ -160,6 +166,7 @@ func newState(app *core.Scope) (*state, error) {
 		parsedRules:      core.NewSignalFunc(app, []parsedRule(nil), func(a, b []parsedRule) bool { return false }),
 		transferText:     core.NewSignal(app, ""),
 		transferStatus:   core.NewSignal(app, ""),
+		selftestStatus:   core.NewSignal(app, ""),
 		filter:           core.NewSignal(app, filterAll),
 		selected:         core.NewSignal(app, ""),
 		editing:          core.NewSignal(app, ""),

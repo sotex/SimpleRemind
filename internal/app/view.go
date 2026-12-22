@@ -28,12 +28,16 @@ func (s *state) root(cx *core.Scope) core.Node {
 		TestID: "root",
 		Style:  core.Style{FlexGrow: 1, Background: colors.Background(), Color: colors.Text()},
 		Children: []core.Node{
-			s.bannerBar(cx),
 			ui.SidebarShell{
 				Variant:           ui.SidebarShellPlain,
 				Sidebar:           []core.Node{s.sidebar(cx)},
 				SidebarFooter:     []core.Node{s.sidebarFooter(cx)},
-				Content:           []core.Node{s.listPane(cx)},
+				// The banner lives above the list, not above the whole
+				// window: at the very top it sat where the settings'
+				// and editor's close buttons are, and both its own
+				// close button and the layout shift it caused made
+				// those buttons unusable while a notice was up.
+				Content:           []core.Node{s.bannerBar(cx), s.listPane(cx)},
 				Right:             []core.Node{s.rightPane(cx)},
 				RightOpen:         func() bool { return true },
 				RightWidth:        func() core.Points { return 380 },

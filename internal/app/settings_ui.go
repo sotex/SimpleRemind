@@ -174,6 +174,17 @@ func (s *state) systemPanel(cx *core.Scope) core.Node {
 					},
 				},
 			},
+			core.Show{
+				When: func() bool { return s.selftestStatus.Get() != "" },
+				Then: func(cx *core.Scope) core.Node {
+					return core.Text{
+						ContentFunc: s.selftestStatus.Get,
+						StyleFunc: func() core.Style {
+							return ui.TypeCaption.Merge(core.Style{Color: colors.Muted()})
+						},
+					}
+				},
+			},
 			core.Text{
 				ContentFunc: func() string {
 					out := notes[0]
