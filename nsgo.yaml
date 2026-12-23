@@ -22,11 +22,15 @@ build:
   # .dmg, and .deb / .pkg.tar.gz / AppImage.
   targets: [windows_x64, macos_arm64, macos_x64, linux_x64]
 
-# NSGo signs and packages each target. A macOS build needs Xcode's
-# codesign and runs on a Mac; Windows and Linux packages build on any
-# host. The installer scripts that check for updates read the release
-# repository below — set it when the project has a remote, or the
-# build warns that no install scripts were configured.
+# NSGo packages each target. Windows Authenticode signing is injected
+# by scripts/build.ps1 and scripts/build.sh: put a CA-issued .pfx at
+# certs/signing.pfx (password in SIGN_CERTIFICATE_PASSWORD) or set
+# SIGN_COMMAND for a cloud/token signer; without one they sign with a
+# local self-signed dev certificate (trusted by no one, build still signed).
+# A macOS build needs Xcode's codesign and runs on a Mac; Windows and
+# Linux packages build on any host. The installer scripts that check for
+# updates read the release repository below — set it when the project
+# has a remote, or the build warns that no install scripts were configured.
 # release:
 #   github: owner/simple-remind
 

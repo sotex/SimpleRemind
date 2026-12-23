@@ -2,6 +2,11 @@
 /dist/
 /.nsgo/
 
+# 代码签名证书与私钥（由构建脚本或 CI 注入）
+/certs/
+*.pfx
+*.p12
+
 # 本地数据与日志
 *.db
 *.db-journal
