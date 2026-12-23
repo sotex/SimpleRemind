@@ -1,52 +1,37 @@
 package app
 
 import (
-	"strconv"
+	_ "embed"
 
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
-	"github.com/nsgo-dev/nsgo/icons/lucide"
 
 	"github.com/simpleremind/app/internal/domain"
 )
 
+// trayIconPNG is the app's own icon, shrunk to the tray's size by
+// tools/mkicon, so the tray draws the bell the user knows from the
+// desktop and taskbar instead of a vector twin of it.
+//
+//go:embed tray/icon.png
+var trayIconPNG []byte
+
 // tray is the app's icon in the system tray, and the menu under it.
+//
+// The icon is the app's own PNG rather than a drawn view: the tray
+// rasterizes a view the moment it mounts, before any bitmap inside it
+// has decoded, so an Image in the view came out blank; a vector icon
+// drew fine, but the app's bell is what the user knows. What is
+// waiting shows on the taskbar badge and in the window, not here.
 //
 // The menu is built each time it opens, so what it says about the next
 // reminder is true at that moment.
 func (s *state) tray(app *core.Scope) {
 	desktop.NewTray(app, desktop.TrayOptions{
 		Tooltip: "简单提醒",
-		Width:   44,
-		View:    func(cx *core.Scope) core.Node { return s.trayIcon(cx) },
+		Icon:    trayIconPNG,
 		Menu:    s.trayMenu,
 	})
-}
-
-// trayIcon draws the bell and how many reminders are waiting.
-func (s *state) trayIcon(cx *core.Scope) core.Node {
-	return core.View{
-		Class: "flex-row items-center justify-center gap-1 h-full",
-		Children: []core.Node{
-			core.Icon{SVG: lucide.Bell(), StyleFunc: func() core.Style {
-				c := core.RGB(0x000000)
-				if cx.Dark() {
-					c = core.RGB(0xffffff)
-				}
-				return core.Style{Width: core.Pt(16), Height: core.Pt(16), Color: c}
-			}},
-			core.Text{
-				Class: "text-xs font-semibold text-black dark:text-white",
-				ContentFunc: func() string {
-					n := s.sched.Pending()
-					if n == 0 {
-						return ""
-					}
-					return strconv.Itoa(n)
-				},
-			},
-		},
-	}
 }
 
 // trayMenu is the menu under the tray icon.

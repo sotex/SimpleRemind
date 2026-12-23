@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
+
+	"github.com/simpleremind/app/internal/domain"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
@@ -216,11 +218,30 @@ func TestThePetComesUpAndItsPixelsTakeThePointer(t *testing.T) {
 		t.Error("the pet's window takes the pointer everywhere, want it only on the pet's own pixels")
 	}
 
-	// It stays after its first firing, a companion and not a toast.
-	app.FastForward(30 * time.Second)
+	// The pet has a close button at its top right; pressing it puts
+	// this appearance away without turning the pet off in the settings.
+	pet.Press("id:pet-close")
 	app.Settle()
-	if findSurface(app, "id:pet") == nil {
-		t.Error("the pet left after speaking once")
+	pet = findSurface(app, "id:pet")
+	if pet == nil {
+		t.Fatal("the pet's surface is gone")
+	}
+	if !hidden(pet) {
+		t.Error("the pet stayed up after its X button was pressed")
+	}
+
+	// The next reminder brings it out again, proving X did not turn
+	// the pet off in the settings.
+	makeReminderWith(t, app, "伸个懒腰", "", "desktop_pet")
+	app.FastForward(60*time.Minute + 2*time.Second)
+	app.Settle()
+	pet = findSurface(app, "id:pet")
+	if pet == nil {
+		t.Fatal("the pet did not come out for the next reminder")
+	}
+	ws := pet.Window()
+	if len(ws) == 0 || ws[len(ws)-1].Action != nsgotest.WindowShow {
+		t.Errorf("the pet did not come back; its window commands are %+v", ws)
 	}
 }
 
@@ -265,5 +286,120 @@ func TestAQuietNightEvenHoldsTheFullScreen(t *testing.T) {
 	app.Settle()
 	if n := countPanels(app); n != 1 {
 		t.Errorf("%d windows and panels are open in the quiet hours, want the full screen held back", n)
+	}
+}
+
+func TestThePetTurnsOffAndBackOn(t *testing.T) {
+	app, _ := startApp(t, time.Date(2026, 6, 1, 9, 0, 0, 0, time.Local))
+
+	makeReminderWith(t, app, "喝水", "", "desktop_pet")
+	app.FastForward(60*time.Minute + 2*time.Second)
+	app.Settle()
+	if findSurface(app, "id:pet") == nil {
+		t.Fatalf("the pet did not come up; the app opened %+v", app.Opened)
+	}
+
+	// The settings' switch puts it away.
+	app.Press("id:open-settings")
+	app.Settle()
+	app.Press("id:setting-pet")
+	app.Settle()
+	pet := findSurface(app, "id:pet")
+	if pet == nil {
+		t.Fatal("the pet's surface is gone")
+	}
+	if !hidden(pet) {
+		t.Error("the pet stayed up after the switch turned it off")
+	}
+
+	// Turning the switch back on does not summon the pet by itself;
+	// it waits for the next reminder to come out.
+	app.Press("id:setting-pet")
+	app.Settle()
+	app.Press("id:settings-close")
+	app.Settle()
+	ws := pet.Window()
+	if len(ws) == 0 || ws[len(ws)-1].Action != nsgotest.WindowHide {
+		t.Errorf("the pet came up without a reminder; its window commands are %+v", ws)
+	}
+	makeReminderWith(t, app, "伸个懒腰", "", "desktop_pet")
+	app.FastForward(60*time.Minute + 2*time.Second)
+	app.Settle()
+	ws = pet.Window()
+	if len(ws) == 0 || ws[len(ws)-1].Action != nsgotest.WindowShow {
+		t.Errorf("the pet did not come back for the next reminder; its window commands are %+v", ws)
+	}
+}
+
+func TestThePetComesBackWhereItWasDragged(t *testing.T) {
+	// A pet never dragged opens at the platform's default spot.
+	opts := petOptions(domain.Settings{Pet: true})
+	if opts.Frame.Move {
+		t.Errorf("an undragged pet's options carry a frame %+v, want none", opts.Frame)
+	}
+
+	// One dragged to the desk's far side comes back there, at the
+	// pet's own size.
+	opts = petOptions(domain.Settings{Pet: true, PetX: 960, PetY: 540})
+	if !opts.Frame.Move || opts.Frame.X != 960 || opts.Frame.Y != 540 {
+		t.Errorf("the dragged pet's options carry frame %+v, want it placed at (960, 540)", opts.Frame)
+	}
+	if opts.Width != 200 || opts.Height != 240 {
+		t.Errorf("the dragged pet's options size the panel %vx%v, want 200x240", opts.Width, opts.Height)
+	}
+
+	// A position left over from a monitor since unplugged — anywhere
+	// impossibly far — is let go of, not kept.
+	st := domain.Settings{Pet: true, PetX: 60000, PetY: -8000}.Sanitize()
+	if st.PetX != 0 || st.PetY != 0 {
+		t.Errorf("an impossible position %v sanitized to (%v, %v), want the pet back at its default spot", st.PetX, st.PetX, st.PetY)
+	}
+}
+
+func TestAPetReminderFallsBackToANotificationWhenThePetIsOff(t *testing.T) {
+	app, _ := startApp(t, time.Date(2026, 6, 1, 9, 0, 0, 0, time.Local))
+	app.PermissionAnswers[core.PermissionNotifications] = core.PermissionGranted
+
+	// The pet is turned off in the settings.
+	app.Press("id:open-settings")
+	app.Settle()
+	app.Press("id:setting-pet")
+	app.Settle()
+	app.Press("id:settings-close")
+	app.Settle()
+
+	makeReminderWith(t, app, "喝水", "", "desktop_pet")
+	app.FastForward(60*time.Minute + 2*time.Second)
+	app.Settle()
+
+	// The reminder reaches the user anyway, as a notification, not
+	// into the empty air.
+	if len(app.Notifications) != 1 {
+		t.Errorf("the pet being off swallowed the reminder; %d notifications are up", len(app.Notifications))
+	}
+	// Only the main window is up: no pet panel, no card for it.
+	if n := countPanels(app); n != 1 {
+		t.Errorf("%d windows and panels are open, want the main window only", n)
+	}
+}
+
+func TestThePetGoesAwayAfterItsAppearance(t *testing.T) {
+	app, _ := startApp(t, time.Date(2026, 6, 1, 9, 0, 0, 0, time.Local))
+
+	makeReminderWith(t, app, "喝水", "", "desktop_pet")
+	app.FastForward(60*time.Minute + 2*time.Second)
+	app.Settle()
+	pet := findSurface(app, "id:pet")
+	if pet == nil {
+		t.Fatal("the pet did not come out")
+	}
+
+	// It leaves on its own after its appearance, not staying on the
+	// desk forever.
+	app.FastForward(petStay + time.Second)
+	app.Settle()
+	pet = findSurface(app, "id:pet")
+	if !hidden(pet) {
+		t.Error("the pet stayed on the desk after its appearance ended")
 	}
 }

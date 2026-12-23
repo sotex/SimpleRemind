@@ -176,3 +176,49 @@ func TestATestFireShowsTheReminderWithoutEndingIt(t *testing.T) {
 		t.Error("the test fire ended the reminder")
 	}
 }
+
+func TestDoneEndsAOneTimeReminderButOnlyAnswersARepeatingOne(t *testing.T) {
+	app, _ := startApp(t, time.Date(2026, 6, 1, 9, 0, 0, 0, time.Local))
+	app.PermissionAnswers[core.PermissionNotifications] = core.PermissionGranted
+
+	// A one-time reminder: 完成 is the end of it.
+	// A new reminder reaches the user by a notification with the
+	// actions on it already, so none of the channels need naming.
+	makeReminder(t, app, "取快递")
+	app.FastForward(61 * time.Minute)
+	app.Settle()
+	if len(app.Notifications) != 1 {
+		t.Fatalf("%d notifications were shown, want one", len(app.Notifications))
+	}
+	app.ChooseNotificationAction(app.Notifications[0].ID, "done", "")
+	app.Settle()
+	// Choosing an answer takes the notification away; a finished
+	// one-time rule never speaks again.
+	app.FastForward(24 * time.Hour)
+	app.Settle()
+	if len(app.Notifications) != 0 {
+		t.Errorf("the finished one-time reminder fired again; %d notifications are up", len(app.Notifications))
+	}
+
+	// A repeating rule: 完成 answers this round of it only.
+	app.Notifications = nil
+	openEditor(t, app, "喝水")
+	pickKind(t, app, "每天")
+	app.Press("id:save")
+	app.Settle()
+	// A daily rule saved at nine fires at nine the next morning.
+	app.FastForward(24*time.Hour + time.Second)
+	app.Settle()
+	if len(app.Notifications) != 1 {
+		t.Fatalf("the daily reminder did not fire; %d notifications are up", len(app.Notifications))
+	}
+	app.ChooseNotificationAction(app.Notifications[0].ID, "done", "")
+	app.Settle()
+	// The round is answered, the rule is not: it fires the next
+	// morning again.
+	app.FastForward(24*time.Hour + time.Second)
+	app.Settle()
+	if len(app.Notifications) != 1 {
+		t.Errorf("the daily rule did not fire the next day after its round was answered; %d notifications are up", len(app.Notifications))
+	}
+}

@@ -18,14 +18,25 @@ import (
 // vectors looks like the app drew it, and the user may replace these
 // files and rebuild to dress the pet differently.
 //
-//go:embed pet/idle.png
-var petIdle []byte
+// The art is megupets' Orange Fat Cat (CC0, via OpenGameArt), each
+// pose normalized onto one 256×256 canvas by tools/mkpet: the pet
+// animates by switching these frames, two waiting, two speaking up,
+// one asleep.
+//
+//go:embed pet/idle-1.png
+var petIdle1 []byte
 
-//go:embed pet/alert.png
-var petAlertFrame []byte
+//go:embed pet/idle-2.png
+var petIdle2 []byte
 
-//go:embed pet/sleep.png
-var petSleep []byte
+//go:embed pet/alert-1.png
+var petAlert1 []byte
+
+//go:embed pet/alert-2.png
+var petAlert2 []byte
+
+//go:embed pet/sleep-1.png
+var petSleep1 []byte
 
 // The keys the channel panels open under: a firing finds the panel that
 // is already up and reuses it, instead of stacking another.
@@ -438,26 +449,41 @@ func two(n int) string {
 	return strconv.Itoa(n)
 }
 
-// petStay is how long the pet speaks up for before it goes back to
-// waiting.
-const petStay = 10 * time.Second
+// petStay is how long the pet stays out for one firing before it goes
+// away on its own. It can also be dismissed sooner with its X button.
+const petStay = 20 * time.Second
 
-// The pet's frames, drawn as bitmaps and kept in the binary: the app
-// needs no files beside it for the pet to be there.
-var petFrames = map[string][]byte{
-	"idle":  petIdle,
-	"alert": petAlertFrame,
-	"sleep": petSleep,
+// petFrames is the pose each mood plays, in the order its frames step.
+var petFrames = map[string][][]byte{
+	"idle":  {petIdle1, petIdle2},
+	"alert": {petAlert1, petAlert2},
+	"sleep": {petSleep1},
 }
 
-// showPet brings the pet up, once. It stays after its first firing: a
-// pet that only exists to say something and then vanishes is a
-// notification with fur, not a companion.
+// ensurePet brings the pet up for a reminder: a pet the user turned off
+// stays hidden, and one that is already up comes back to the front. It
+// only comes out when a reminder fires, and leaves again after petStay
+// or when the user closes it with its X button.
 func (s *state) ensurePet() {
-	if s.petPanel != nil {
+	if !s.settings.Get().Pet {
+		s.diag("ensurePet: the pet is turned off, staying hidden")
 		return
 	}
-	s.petPanel = platform.OpenPanel(s.app, desktop.PanelOptions{
+	if s.petPanel == nil {
+		s.diag("ensurePet: opening the pet's panel")
+		st := s.settings.Get().Sanitize()
+		s.petSavedX, s.petSavedY = core.Points(st.PetX), core.Points(st.PetY)
+		s.petPanel = platform.OpenPanel(s.app, petOptions(st), s.petView)
+	}
+	s.petPanel.Show()
+	s.petAnimate()
+}
+
+// petOptions is how the pet's panel opens. Where the user dragged the
+// pet last time is where it comes back to; both coordinates zero means
+// it never was dragged, and opens at the platform's default spot.
+func petOptions(st domain.Settings) desktop.PanelOptions {
+	opts := desktop.PanelOptions{
 		Key:           petPanelKey,
 		Width:         200,
 		Height:        240,
@@ -465,24 +491,52 @@ func (s *state) ensurePet() {
 		NoActivate:    true,
 		NoAnimation:   true,
 		PointerEvents: core.WindowPointerPainted,
-	}, s.petView)
-	s.petPanel.Show()
-	s.petBreath()
+	}
+	if st.PetX != 0 || st.PetY != 0 {
+		opts.Frame = core.WindowFrame{X: core.Points(st.PetX), Y: core.Points(st.PetY), Move: true}
+	}
+	return opts
 }
 
-// petAlert makes the pet speak up about a reminder.
+// setPet turns the desktop pet reminder on or off. Off, the panel hides
+// and pet reminders fall back to a system notification; on, the pet
+// waits for the next reminder to come out again.
+func (s *state) setPet(on bool) {
+	s.saveSettingsWith(func(st *domain.Settings) { st.Pet = on })
+	if on {
+		st := s.settings.Get().Sanitize()
+		s.petSavedX, s.petSavedY = core.Points(st.PetX), core.Points(st.PetY)
+		return
+	}
+	s.dismissPet()
+}
+
+// dismissPet puts the pet away for this appearance only: the setting
+// stays on, so the next reminder brings it out again.
+func (s *state) dismissPet() {
+	s.diag("dismissPet: hiding this appearance")
+	s.petShowSeq++
+	s.petAnimArmed = false
+	s.petMood.Set(petMood{Mood: "idle"})
+	if s.petPanel != nil {
+		s.petPanel.Hide()
+	}
+}
+
+// petAlert makes the pet come out and speak up about a reminder.
 func (s *state) petAlert(r domain.Reminder, title, body string) {
+	s.diag("petAlert: %q speaks up", r.ID)
 	s.ensurePet()
+	if !s.settings.Get().Pet {
+		return
+	}
 	s.petMood.Set(petMood{Mood: "alert", Bubble: bubbleFor(r, title)})
+	seq := s.petShowSeq
 	s.app.AfterFunc(petStay, func() {
-		if s.petPanel == nil || !s.petPanel.Visible() {
+		if s.petShowSeq != seq {
 			return
 		}
-		if s.inQuietHours(s.now()) {
-			s.petMood.Set(petMood{Mood: "sleep"})
-			return
-		}
-		s.petMood.Set(petMood{Mood: "idle"})
+		s.dismissPet()
 	})
 }
 
@@ -504,32 +558,84 @@ func bubbleFor(r domain.Reminder, title string) string {
 	return "时间到啦～"
 }
 
-// petBreath drives the pet's idle animation: one flip about every
-// second, armed once while the pet is up.
-func (s *state) petBreath() {
-	s.petBreathing.Set(!s.petBreathing.Get())
-	if s.petPanel != nil {
-		s.app.AfterFunc(900*time.Millisecond, s.petBreath)
+// petAnimate drives the pet's animation: it steps the frame signal
+// about twice a second and remembers where the user dragged the panel
+// natively. Hidden or turned off, the cycle stops; ensurePet arms it
+// again.
+func (s *state) petAnimate() {
+	if s.petPanel == nil || !s.petPanel.Visible() || !s.settings.Get().Pet {
+		s.petAnimArmed = false
+		return
 	}
+	s.petAnimArmed = true
+	s.petFrame.Set(s.petFrame.Get() + 1)
+	s.petRememberFrame()
+	s.app.AfterFunc(450*time.Millisecond, s.petAnimate)
 }
 
-// petView is what the pet draws: its bubble when it has something to
-// say, the pet itself, and nothing else. The window is transparent, so
-// the desk shows everywhere the pet does not paint; the pointer passes
-// through all of it except the pixels the pet paints.
+// petRememberFrame saves a native drag's landing place, so the pet
+// comes back where the user left it on the next reminder.
+func (s *state) petRememberFrame() {
+	f := s.petPanel.Frame()
+	if !f.Move {
+		return
+	}
+	if absPoints(f.X-s.petSavedX) <= 1 && absPoints(f.Y-s.petSavedY) <= 1 {
+		return
+	}
+	s.petSavedX, s.petSavedY = f.X, f.Y
+	s.saveSettingsWith(func(st *domain.Settings) {
+		st.PetX = float64(f.X)
+		st.PetY = float64(f.Y)
+	})
+}
+
+// absPoints is the magnitude of one axis's step.
+func absPoints(p core.Points) core.Points {
+	if p < 0 {
+		return -p
+	}
+	return p
+}
+
+// petView is what the pet draws: a close button at the top right, its
+// bubble when it has something to say, and the pet itself. The window
+// is transparent, so the desk shows everywhere the pet does not paint;
+// the pointer passes through all of it except the pixels the pet paints.
 func (s *state) petView(cx *core.Scope) core.Node {
+	if !s.petConstrained {
+		s.petConstrained = true
+		// A double-click on the native drag handle must not zoom the
+		// pet over the whole desktop.
+		desktop.SetWindowConstraints(cx, desktop.WindowConstraints{
+			NoResize: true, NoMinimize: true, NoMaximize: true,
+		})
+	}
+	colors := ui.ColorsOf(cx)
 	return core.View{
 		TestID: "pet",
-		StyleFunc: func() core.Style {
-			m := core.Style{Direction: core.Column, AlignItems: core.AlignCenter, Gap: 6}
-			// Waiting, the pet breathes: it sways a point up and
-			// down. Speaking, it stands still and tall.
-			if s.petMood.Get().Mood == "idle" && s.petBreathing.Get() {
-				m.Padding = core.Edges{Top: 2}
-			}
-			return m
-		},
+		Style:  core.Style{Direction: core.Column, AlignItems: core.AlignCenter, Gap: 6},
 		Children: []core.Node{
+			// The X closes this appearance only: the setting stays on,
+			// and the next reminder brings the pet back out.
+			core.View{
+				TestID:  "pet-close",
+				OnPress: func(core.PressEvent) { s.dismissPet() },
+				Style: core.Style{
+					AlignSelf:    core.AlignEnd,
+					Width:        core.Pt(24),
+					Height:       core.Pt(24),
+					CornerRadius: 12,
+					Background:   colors.Background(),
+					BorderWidth:  1,
+					BorderColor:  colors.Border(),
+					AlignItems:   core.AlignCenter,
+					JustifyContent: core.JustifyCenter,
+				},
+				Children: []core.Node{
+					core.Icon{SVG: lucide.X(), Style: core.Style{Width: core.Pt(14), Height: core.Pt(14), Color: colors.Text()}},
+				},
+			},
 			core.Show{
 				When: func() bool { return s.petMood.Get().Bubble != "" },
 				Then: func(cx *core.Scope) core.Node {
@@ -556,22 +662,29 @@ func (s *state) petView(cx *core.Scope) core.Node {
 			},
 			core.View{
 				TestID: "pet-sprite",
-				OnPress: func(core.PressEvent) {
-					// The pet answered to a touch: it says what it
-					// was about again, and the app comes up.
-					s.petMood.Set(petMood{Mood: "alert", Bubble: s.petMood.Get().Bubble})
-					s.showMainWindow()
+				// The system moves the window natively when the user
+				// holds the pet: standard mouse capture, no lag, and
+				// it stops the instant the button is released.
+				Desktop: core.DesktopViewProps{WindowDrag: core.WindowDragOn},
+				Style: core.Style{
+					Width:      core.Pt(140),
+					Height:     core.Pt(140),
+					AlignItems: core.AlignCenter,
 				},
 				Children: []core.Node{
 					core.Image{
 						TestID: "pet-image",
+						// The pet animates by switching frames: the
+						// tick steps through the mood's frames, two
+						// waiting, two speaking, one asleep.
 						SourceFunc: func() core.ImageSource {
 							mood := s.petMood.Get().Mood
-							frame, ok := petFrames[mood]
-							if !ok {
-								frame = petIdle
+							frames := petFrames[mood]
+							if len(frames) == 0 {
+								frames = petFrames["idle"]
 							}
-							return core.ImageSource{Data: frame}
+							i := s.petFrame.Get() % len(frames)
+							return core.ImageSource{Data: frames[i]}
 						},
 						ResizeMode: core.Contain,
 						Style:      core.Style{Width: core.Pt(128), Height: core.Pt(128)},

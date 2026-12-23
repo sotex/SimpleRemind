@@ -10,12 +10,14 @@ import (
 
 // toggleSettings opens the settings, or closes them.
 func (s *state) toggleSettings() {
+	s.diag("toggleSettings: editing=%q open=%v", s.editing.Get(), s.settingsOpen.Get())
 	if s.editing.Get() != "" {
 		// The editor keeps its draft; the settings take the pane only
 		// when nothing is being edited.
 		return
 	}
 	s.settingsOpen.Set(!s.settingsOpen.Get())
+	s.diag("toggleSettings -> open=%v", s.settingsOpen.Get())
 }
 
 // settingsView is the app's settings: how far a new reminder may
@@ -153,6 +155,15 @@ func (s *state) systemPanel(cx *core.Scope) core.Node {
 					Checked:  s.launchAtLogin.Get,
 					OnChange: s.setLaunchAtLogin,
 					TestID:   "setting-launch",
+				},
+			},
+			ui.FormRow{
+				Title:  "桌面宠物提醒",
+				Detail: "提醒触发时宠物跑出来提醒，可点右上角 × 关掉这一次，下次提醒仍会出现；关掉开关则改用系统通知。",
+				Control: ui.Switch{
+					Checked:  func() bool { return s.settings.Get().Pet },
+					OnChange: s.setPet,
+					TestID:   "setting-pet",
 				},
 			},
 			ui.FormRow{

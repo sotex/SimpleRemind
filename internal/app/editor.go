@@ -19,7 +19,14 @@ func (s *state) editor(cx *core.Scope) core.Node {
 		TestID: "editor",
 		Style:  core.Style{FlexGrow: 1},
 		Children: []core.Node{
-			core.Scroll{Style: core.Style{FlexGrow: 1}, Children: []core.Node{
+			core.Scroll{
+				Style: core.Style{FlexGrow: 1},
+				// The editor rebuilds wholesale as its fields change,
+				// and a fresh scroll view starts at the top; start
+				// where the user was instead.
+				ContentOffset: core.Point{Y: s.savedEditorScroll()},
+				OnScroll:      s.rememberEditorScroll,
+				Children: []core.Node{
 				core.View{Style: core.Style{Padding: core.All(20), Gap: 18}, Children: []core.Node{
 					core.Text{ContentFunc: s.editorTitle, Style: ui.TypeHeading},
 
@@ -208,6 +215,30 @@ func (s *state) editDraft(change func(*domain.Reminder)) {
 	d := s.draft.Get()
 	change(&d)
 	s.draft.Set(d)
+}
+
+// savedEditorScroll is where the editor's scroll view sat, when it sat
+// there for the reminder now being edited; a different reminder starts
+// at the top.
+func (s *state) savedEditorScroll() core.Points {
+	if s.editorScrollFor != s.editing.Get() {
+		return 0
+	}
+	return s.editorScrollAt.Y
+}
+
+// rememberEditorScroll keeps the editor's scroll position for the next
+// rebuild, which typing causes every few keystrokes.
+func (s *state) rememberEditorScroll(ev core.ScrollEvent) {
+	s.editorScrollAt = ev.Offset
+	s.editorScrollFor = s.editing.Get()
+}
+
+// forgetEditorScroll drops the saved position, for the editor leaving:
+// the next one, even for the same reminder, starts at the top.
+func (s *state) forgetEditorScroll() {
+	s.editorScrollAt = core.Point{}
+	s.editorScrollFor = ""
 }
 
 // toggleChannel turns one channel on or off for the reminder being

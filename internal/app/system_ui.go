@@ -45,5 +45,6 @@ func (s *state) selfTestNotification() {
 		return
 	}
 	s.selftestStatus.Set("已发出一条自检通知，到系统通知里找找它。")
+	s.diag("selftest sent")
 	s.refreshNotificationState()
 }

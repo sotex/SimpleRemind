@@ -60,7 +60,11 @@ func (s *state) row(cx *core.Scope, r domain.Reminder) core.Node {
 		},
 		StyleFunc: func() core.Style {
 			if s.selected.Get() == r.ID {
-				return core.Style{Background: colors.AccentFill()}
+				// Selection is the palette's color for a chosen row:
+				// readable under both appearances. AccentFill is the
+				// buttons' solid accent, dark and heavy as a row's
+				// ground.
+				return core.Style{Background: colors.Now().Selection}
 			}
 			return core.Style{}
 		},
@@ -128,12 +132,16 @@ func (s *state) rightPane(cx *core.Scope) core.Node {
 	return core.Dynamic(func(cx *core.Scope) core.Node {
 		switch {
 		case s.settingsOpen.Get():
+			s.diag("rightPane: settings")
 			return s.settingsView(cx)
 		case s.calendarOpen.Get():
+			s.diag("rightPane: calendars")
 			return s.calendarView(cx)
 		case s.editing.Get() != "":
+			s.diag("rightPane: editor %q", s.editing.Get())
 			return s.editor(cx)
 		default:
+			s.diag("rightPane: detail")
 			return s.detail(cx)
 		}
 	})

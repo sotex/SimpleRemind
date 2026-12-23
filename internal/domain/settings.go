@@ -17,6 +17,16 @@ type Settings struct {
 	DefaultMaxLevel Level `json:"defaultMaxLevel"`
 	// Quiet is the part of the day the app holds its voice back in.
 	Quiet QuietHours `json:"quiet"`
+	// Pet is whether the desktop pet shows at all. A reminder that
+	// reaches the user through the pet still delivers its other
+	// channels; the pet itself waits, hidden, until it is wanted again.
+	Pet bool `json:"pet"`
+	// PetX and PetY are where the user dragged the pet, in desktop
+	// screen points from the main screen's top left. Both zero means
+	// the pet has never been dragged, and opens at the platform's
+	// default spot.
+	PetX float64 `json:"petX"`
+	PetY float64 `json:"petY"`
 }
 
 // QuietHours is the part of the day the app keeps quiet in. It may cross
@@ -33,6 +43,7 @@ func DefaultSettings() Settings {
 	return Settings{
 		DefaultMaxLevel: LevelInterrupt,
 		Quiet:           QuietHours{Enabled: true, Start: "23:00", End: "08:00"},
+		Pet:             true,
 	}
 }
 
@@ -44,6 +55,11 @@ func DefaultSettings() Settings {
 func (s Settings) Sanitize() Settings {
 	if s.DefaultMaxLevel < LevelSilent || s.DefaultMaxLevel > LevelEscape {
 		s.DefaultMaxLevel = LevelInterrupt
+	}
+	// A pet dragged impossibly far away — a position left over from a
+	// monitor since unplugged, say — would strand it off screen.
+	if s.PetX < -1000 || s.PetX > 10000 || s.PetY < -1000 || s.PetY > 10000 {
+		s.PetX, s.PetY = 0, 0
 	}
 	return s
 }

@@ -5,6 +5,9 @@
 package app
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -25,6 +28,23 @@ const (
 	filterPaused  = "paused"
 	filterFired   = "fired"
 )
+
+// diag appends a line to a log in the data dir when the app runs with
+// SIMPLEREMIND_DIAG set. It chases reports that a click does nothing in
+// the real window, which nsgotest cannot see: it presses nodes by ID,
+// never through the real pixel hit test.
+func (s *state) diag(format string, args ...any) {
+	if os.Getenv("SIMPLEREMIND_DIAG") == "" {
+		return
+	}
+	f, err := os.OpenFile(filepath.Join(platform.DataDir(s.app), "diag.log"),
+		os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	fmt.Fprintf(f, s.now().Format("15:04:05.000")+" "+format+"\n", args...)
+}
 
 // The identifiers the app's own notifications carry, so a press or a
 // button tells which reminder it belongs to.
@@ -89,8 +109,23 @@ type state struct {
 	hudContent  *core.Signal[hudData]
 	fullContent *core.Signal[fullData]
 	petMood     *core.Signal[petMood]
-	// petBreathing flips about once a second to sway the idle pet.
-	petBreathing *core.Signal[bool]
+	// petFrame ticks about twice a second to step the pet's frames:
+	// the pet animates by switching bitmaps, one per tick.
+	petFrame *core.Signal[int]
+	// petAnimArmed says the frame cycle is running; it stops whenever
+	// the pet is hidden or turned off, and ensurePet arms it again.
+	petAnimArmed bool
+	// petShowSeq counts appearances: a pending hide timer only acts on
+	// the appearance that armed it, so a new firing cannot be cut short
+	// by an old one's timer.
+	petShowSeq int
+	// petSavedX/Y is where the pet was last written to the settings, so
+	// the animation tick saves a native drag only once it really moved.
+	petSavedX, petSavedY core.Points
+	// petConstrained says the pet panel has already been told never to
+	// resize or maximize; a double-click on its drag handle must not
+	// zoom it over the whole desktop.
+	petConstrained bool
 	// fullArmed says the full-screen window has already taken the
 	// screen, so its content does not take it again on a rebuild.
 	fullArmed bool
@@ -110,7 +145,14 @@ type state struct {
 	// quick input; parsedRules are the readings the parser found.
 	smartInput  *core.Signal[string]
 	parsedRules *core.Signal[[]parsedRule]
-	// transferText is the JSON shown by export and read by import
+	// editorScrollAt is where the editor's scroll view last sat, and
+	// editorScrollFor the reminder being edited when it did. The editor
+	// rebuilds wholesale each time a field changes, and a fresh scroll
+	// view starts at the top; these bring it back to where the user
+	// was. Plain fields, not signals: writing a signal here would
+	// rebuild the editor again for nothing.
+	editorScrollAt  core.Point
+	editorScrollFor string	// transferText is the JSON shown by export and read by import
 	// in the settings pane; transferStatus reports what the last
 	// such action did, next to the buttons.
 	transferText   *core.Signal[string]
@@ -155,7 +197,7 @@ func newState(app *core.Scope) (*state, error) {
 		hudContent:       core.NewSignalFunc(app, hudData{}, func(a, b hudData) bool { return false }),
 		fullContent:      core.NewSignalFunc(app, fullData{}, func(a, b fullData) bool { return false }),
 		petMood:          core.NewSignalFunc(app, petMood{Mood: "idle"}, func(a, b petMood) bool { return false }),
-		petBreathing:     core.NewSignal(app, false),
+		petFrame:         core.NewSignal(app, 0),
 		settingsOpen:     core.NewSignal(app, false),
 		calendarOpen:     core.NewSignal(app, false),
 		calendars:        core.NewSignalFunc(app, []domain.Calendar(nil), func(a, b []domain.Calendar) bool { return false }),
@@ -194,6 +236,7 @@ func newState(app *core.Scope) (*state, error) {
 	platform.NotificationPermission(app, func(p core.NotificationPermission) {
 		st.notificationState.Set(platform.NotificationPermissionText(p))
 	})
+	st.diag("startup: data dir=%s", path)
 	return st, nil
 }
 
@@ -308,6 +351,7 @@ func (s *state) edit(id string) {
 // cancelEdit closes the editor without saving.
 func (s *state) cancelEdit() {
 	s.editing.Set("")
+	s.forgetEditorScroll()
 }
 
 // saveDraft writes the reminder being edited.
@@ -340,6 +384,7 @@ func (s *state) saveDraft() {
 	}
 	s.editing.Set("")
 	s.selected.Set(d.ID)
+	s.forgetEditorScroll()
 	s.reload()
 	s.showBanner("已保存", d.Title, "info")
 }
@@ -360,6 +405,7 @@ func (s *state) deleteReminder(id string) {
 	}
 	if s.editing.Get() == id {
 		s.editing.Set("")
+		s.forgetEditorScroll()
 	}
 	s.reload()
 	s.showBanner("已删除", r.Title, "info")
@@ -532,6 +578,13 @@ func (s *state) deliver(id string, r domain.Reminder, at time.Time, title, body 
 		s.showFullscreen(r, at, title, body)
 		return true
 	case "desktop_pet":
+		// A pet turned off delivers nothing of its own: the reminder
+		// goes to the user as a notification instead, rather than
+		// into the empty air while the app claims it was delivered.
+		if !s.settings.Get().Pet {
+			s.diag("pet off; %s falls back to a notification", r.ID)
+			return s.deliver("system_notification", r, at, title, body, late)
+		}
 		s.petAlert(r, title, body)
 		return true
 	case "badge":
@@ -666,20 +719,28 @@ func (s *state) skipNext(r domain.Reminder, by time.Duration) {
 	s.showBanner("已推迟这一次", domain.FormatMoment(now, next), "info")
 }
 
-// complete marks a reminder as dealt with.
+// complete marks a reminder as dealt with. A one-time rule is done for
+// good and goes to sleep; a repeating one has only had this round of it
+// answered — the rule itself stays on, and its next firing keeps its
+// place.
 func (s *state) complete(id string) {
 	r, ok := s.find(id)
 	if !ok {
 		return
 	}
-	r.Enabled = false
 	r.FiredAt = s.now()
 	r.UpdatedAt = s.now()
+	repeating := r.Rule.IsRepeating()
+	if !repeating {
+		r.Enabled = false
+	}
 	if err := s.store.SaveReminder(r); err != nil {
 		s.showBanner("保存失败", err.Error(), "error")
 		return
 	}
-	s.sched.Remove(id)
+	if !repeating {
+		s.sched.Remove(id)
+	}
 	s.reload()
 }
 
@@ -717,6 +778,7 @@ func (s *state) onNotificationAction(r platform.ActionResponse) {
 // onNotificationPress is the user clicking a notification: the app comes
 // up with the reminder it was about.
 func (s *state) onNotificationPress(id string) {
+	s.diag("notification press %q", id)
 	if rid := reminderIDFromNotification(id); rid != "" {
 		s.selected.Set(rid)
 	}

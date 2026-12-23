@@ -37,12 +37,16 @@ func (s *state) root(cx *core.Scope) core.Node {
 				// and editor's close buttons are, and both its own
 				// close button and the layout shift it caused made
 				// those buttons unusable while a notice was up.
-				Content:           []core.Node{s.bannerBar(cx), s.listPane(cx)},
-				Right:             []core.Node{s.rightPane(cx)},
-				RightOpen:         func() bool { return true },
-				RightWidth:        func() core.Points { return 380 },
-				RightDefaultWidth: 380,
-				RightMinWidth:     320,
+			Content:           []core.Node{s.bannerBar(cx), s.listPane(cx)},
+			Right:             []core.Node{s.rightPane(cx)},
+			RightOpen:         func() bool { return true },
+			// RightWidth stays unset on purpose: a set width pins the
+			// pane and its drag handle only reports, never moves. With
+			// it unset the shell keeps the width itself and the handle
+			// works; these three are the default and the bounds.
+			RightDefaultWidth: 380,
+			RightMinWidth:     320,
+			RightMaxWidth:     560,
 				Header:            []core.Node{s.header(cx)},
 				Actions:           []core.Node{s.newButton(cx)},
 			},
