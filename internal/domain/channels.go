@@ -26,7 +26,7 @@ var Channels = []Channel{
 	{ID: "sound", Name: "提示音", Level: LevelNotice, Note: "播放提示音"},
 	{ID: "edge_glow", Name: "边缘光晕", Level: LevelNotice, Note: "屏幕边缘的柔和描边"},
 	{ID: "badge", Name: "任务栏角标", Level: LevelSilent, Note: "任务栏图标上的未读计数"},
-	{ID: "task_progress", Name: "任务栏进度", Level: LevelSilent, Note: "任务栏图标上的进度条"},
+	// 任务栏进度（倒计时进度条）已决定不做，先从目录中移除。
 	{ID: "clipboard", Name: "剪贴板写入", Level: LevelSilent, Note: "把提醒正文放进剪贴板"},
 	{ID: "vibration", Name: "震动", Level: LevelNotice, Note: "短震动或长震动"},
 	{ID: "terminal", Name: "终端通知", Level: LevelNotice, Note: "在终端里弹窗"},

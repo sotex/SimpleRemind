@@ -403,3 +403,67 @@ func TestThePetGoesAwayAfterItsAppearance(t *testing.T) {
 		t.Error("the pet stayed on the desk after its appearance ended")
 	}
 }
+
+func TestTheFullScreenActsLikeAScreensaver(t *testing.T) {
+	app, _ := startApp(t, time.Date(2026, 6, 1, 9, 0, 0, 0, time.Local))
+
+	makeReminderWith(t, app, "救火", "L3 强制", "fullscreen")
+	app.FastForward(60*time.Minute + 2*time.Second)
+	app.Settle()
+	full := findSurface(app, "id:fullscreen")
+	if full == nil {
+		t.Fatal("the full screen did not come up")
+	}
+	if !tookScreen(full) {
+		t.Errorf("the full screen did not cover the screen; its window commands are %+v", full.Window())
+	}
+	// Its two big buttons still answer, and put the screen away.
+	full.Press("id:fullscreen-done")
+	app.Settle()
+	// Closing the full screen destroys its surface; only the main
+	// window is left.
+	if n := countPanels(app); n != 1 {
+		t.Errorf("%d windows and panels are open after 完成, want the main window only", n)
+	}
+}
+
+// The takeover must be display-sized from its first frame, not the main
+// window's size: the native full-screen request can arrive too early for
+// the window to claim a monitor.
+func TestTheFullScreenOpensAtTheWholeDisplaySize(t *testing.T) {
+	const displayW, displayH = 1920, 1080
+	clock := core.NewManualClock(time.Date(2026, 6, 1, 9, 0, 0, 0, time.Local))
+	app := nsgotest.StartApp(t, App, nsgotest.Clock(clock),
+		nsgotest.Environment(core.Environment{
+			OS: core.OSWindows,
+			Displays: []core.DisplayInfo{{
+				ID:   "display-1",
+				Main: true,
+				Frame: core.Bounds{
+					Origin: core.Point{X: 0, Y: 0},
+					Size:   core.Size{Width: displayW, Height: displayH},
+				},
+				VisibleFrame: core.Bounds{
+					Origin: core.Point{X: 0, Y: 0},
+					Size:   core.Size{Width: displayW, Height: displayH - 40},
+				},
+			}},
+		}))
+	app.Resize(1200, 800)
+	app.Settle()
+
+	makeReminderWith(t, app, "救火", "L3 强制", "fullscreen")
+	app.FastForward(60*time.Minute + 2*time.Second)
+	app.Settle()
+	full := findSurface(app, "id:fullscreen")
+	if full == nil {
+		t.Fatal("the full screen did not come up")
+	}
+	frame := full.Config().Frame
+	if !frame.Move || frame.Width != displayW || frame.Height != displayH {
+		t.Errorf("the full screen opened at %+v, want the whole %dx%d display", frame, displayW, displayH)
+	}
+	if !tookScreen(full) {
+		t.Errorf("the full screen did not ask for native full screen; its window commands are %+v", full.Window())
+	}
+}

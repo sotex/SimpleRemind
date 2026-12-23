@@ -2,7 +2,6 @@ package app
 
 import (
 	_ "embed"
-	"strconv"
 	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
@@ -307,112 +306,149 @@ type fullData struct {
 	Body  string
 	// ID is the reminder the screen is about, for the buttons.
 	ID string
-	// At is when it was due, for the countdown to count to.
+	// At is when the reminder was due, shown as the screen's big clock.
 	At time.Time
-	// Left is the countdown, kept by a timer in the window's scope.
-	Left time.Duration
 }
 
-// showFullscreen takes the screen over.
-//
-// The screen stays until the user acts: complete it, or put it off.
-// Nothing else closes it — that is what makes it worth reaching for,
-// and why only a reminder allowed L3 may ask for it.
+// showFullscreen takes the screen over, like a screensaver that will not
+// go away until the user acts: complete it, put it off, or press Esc.
 func (s *state) showFullscreen(r domain.Reminder, at time.Time, title, body string) {
 	s.fullContent.Set(fullData{Title: title, Body: body, ID: r.ID, At: at})
 	if s.fullPanel == nil {
 		s.fullArmed = false
-		// The title bar hides: the only way out of the screen is the
-		// two things it offers, completing it or putting it off.
-		s.fullPanel = platform.OpenWindow(s.app, desktop.WindowOptions{
+		opts := desktop.WindowOptions{
 			Key:         fullWindowKey,
 			Title:       "简单提醒",
 			SkipTaskbar: true,
 			TitleBar:    desktop.TitleBarHidden,
-		}, s.fullView)
+			Workspaces:  core.WindowWorkspacesAll,
+		}
+		// Open at the display's whole area, not the main window's size.
+		// The native full-screen request can arrive before the window is
+		// ready to take a monitor, and the takeover must still cover the
+		// entire screen from its very first frame.
+		if d, ok := mainDisplay(s.app); ok {
+			b := d.Frame
+			if b.Size.Width > 0 && b.Size.Height > 0 {
+				opts.Width = b.Size.Width
+				opts.Height = b.Size.Height
+				opts.Frame = core.WindowFrame{
+					X: b.Origin.X, Y: b.Origin.Y,
+					Move: true, Width: b.Size.Width, Height: b.Size.Height,
+				}
+			}
+			s.diag("fullscreen display: id=%q frame=%+v visible=%+v", d.ID, b, d.VisibleFrame)
+		}
+		s.fullPanel = platform.OpenWindow(s.app, opts, s.fullView)
 	}
 	s.fullPanel.Show()
 	s.fullPanel.Focus()
 }
 
-// fullView is what the full screen draws: the reminder, how long there
-// was to it, and the two things the user may do about it.
+// fullView is a dark, screen-sized takeover: the reminder's moment and
+// words in large type, readable from across the room, and two large
+// buttons to answer with.
 func (s *state) fullView(cx *core.Scope) core.Node {
-	colors := ui.ColorsOf(cx)
 	// Taking the screen is the window's own business, and it happens
 	// from the window's content as it mounts: the scope a window opens
-	// from has no screen of its own to take.
+	// from has no screen of its own to take. The native full-screen
+	// request is posted so it runs once the window has a real frame and
+	// monitor; the window also opened at the display's full bounds.
 	if !s.fullArmed {
 		s.fullArmed = true
-		platform.SetFullScreen(cx, true)
-	}
-	// The countdown ticks with the window's own clock.
-	var tick func()
-	tick = func() {
-		d := s.fullContent.Get()
-		left := time.Duration(0)
-		if !d.At.IsZero() {
-			left = d.At.Sub(platform.Now(cx))
-			if left < 0 {
-				left = 0
-			}
+		var displayID string
+		if d, ok := mainDisplay(cx); ok {
+			displayID = d.ID
 		}
-		if d.Left != left {
-			d.Left = left
-			s.fullContent.Set(d)
-		}
-		cx.AfterFunc(time.Second, tick)
+		cx.Post(func() {
+			platform.SetFullScreen(cx, true, displayID)
+			desktop.SetWindowLevel(cx, core.WindowLevelFloating)
+			s.diag("fullscreen taken: fullScreen=%v frame=%+v", desktop.FullScreen(cx), desktop.Frame(cx))
+		})
+		cx.OnKey("escape", s.leaveFullscreen)
 	}
-	tick()
-
+	const (
+		night = 0x0B1220
+		paper = 0xF8FAFC
+		soft  = 0xCBD5E1
+		muted = 0x94A3B8
+		amber = 0xF59E0B
+	)
 	return core.View{
 		TestID: "fullscreen",
-		StyleFunc: func() core.Style {
-			return core.Style{
-				FlexGrow:       1,
-				Background:     colors.Background(),
-				Gap:            18,
-				AlignItems:     core.AlignCenter,
-				JustifyContent: core.JustifyCenter,
-			}
+		Style: core.Style{
+			FlexGrow:       1,
+			Background:     core.RGB(night),
+			Color:          core.RGB(paper),
+			Direction:      core.Column,
+			Gap:            24,
+			AlignItems:     core.AlignCenter,
+			JustifyContent: core.JustifyCenter,
+			Padding:        core.Symmetric(48, 64),
 		},
 		Children: []core.Node{
 			core.Text{
-				TestID:      "fullscreen-countdown",
-				ContentFunc: func() string { return countdownOf(s.fullContent.Get().Left) },
-				StyleFunc: func() core.Style {
-					return core.Style{FontSize: 64, Color: colors.Accent()}
-				},
+				Content: "提醒时间到",
+				Style:   core.Style{FontSize: 22, FontWeight: core.FontWeightSemibold, Color: core.RGB(amber)},
+			},
+			core.Text{
+				TestID:      "fullscreen-time",
+				ContentFunc: func() string { return s.fullContent.Get().At.Local().Format("15:04") },
+				Style:       core.Style{FontSize: 96, FontWeight: core.FontWeightLight, Color: core.RGB(paper)},
 			},
 			core.Text{
 				TestID:      "fullscreen-title",
 				ContentFunc: func() string { return s.fullContent.Get().Title },
 				Role:        core.RoleHeader,
-				Style:       ui.TypeHeading,
+				Style: core.Style{
+					FontSize: 64, FontWeight: core.FontWeightBold, Color: core.RGB(paper),
+					TextAlign: core.TextAlignCenter, MaxWidth: core.Pt(1100),
+				},
 			},
 			core.Text{
 				TestID:      "fullscreen-body",
 				ContentFunc: func() string { return s.fullContent.Get().Body },
-				StyleFunc: func() core.Style {
-					return ui.TypeBody.Merge(core.Style{Color: colors.Muted()})
+				Style: core.Style{
+					FontSize: 28, Color: core.RGB(soft),
+					TextAlign: core.TextAlignCenter, MaxWidth: core.Pt(900),
 				},
 			},
 			core.View{
-				Style: core.Style{Direction: core.Row, Gap: 12, AlignItems: core.AlignCenter},
+				Style: core.Style{Direction: core.Row, Gap: 16, AlignItems: core.AlignCenter, Margin: core.Edges{Top: 24}},
 				Children: []core.Node{
-					ui.Button{
-						Text:    "推迟 10 分钟",
-						Variant: ui.ButtonGhost,
-						OnPress: func() { s.leaveFullscreen(); s.snooze(s.fullContent.Get().ID, 10*time.Minute) },
-						TestID:  "fullscreen-snooze",
-					},
-					ui.Button{
-						Text:    "完成",
-						OnPress: func() { s.leaveFullscreen(); s.complete(s.fullContent.Get().ID) },
-						TestID:  "fullscreen-done",
-					},
+					fullscreenButton("推迟 10 分钟", "fullscreen-snooze", core.RGB(night), core.RGB(paper), func() {
+						s.leaveFullscreen()
+						s.snooze(s.fullContent.Get().ID, 10*time.Minute)
+					}),
+					fullscreenButton("完成", "fullscreen-done", core.RGB(amber), core.RGB(night), func() {
+						s.leaveFullscreen()
+						s.complete(s.fullContent.Get().ID)
+					}),
 				},
 			},
+			core.Text{
+				Content: "按 Esc 或点击按钮返回",
+				Style:   core.Style{FontSize: 16, Color: core.RGB(muted), Margin: core.Edges{Top: 8}},
+			},
+		},
+	}
+}
+
+// fullscreenButton is a large, high-contrast button on the dark takeover.
+func fullscreenButton(label, testID string, bg, fg core.Color, onPress func()) core.Node {
+	return core.View{
+		TestID:  testID,
+		OnPress: func(core.PressEvent) { onPress() },
+		Style: core.Style{
+			Padding:      core.Symmetric(14, 32),
+			CornerRadius: 14,
+			Background:   bg,
+			BorderWidth:  1,
+			BorderColor:  core.RGB(0x64748B),
+			AlignItems:   core.AlignCenter,
+		},
+		Children: []core.Node{
+			core.Text{Content: label, Style: core.Style{FontSize: 20, FontWeight: core.FontWeightSemibold, Color: fg}},
 		},
 	}
 }
@@ -425,28 +461,6 @@ func (s *state) leaveFullscreen() {
 	platform.SetFullScreen(s.fullPanel.Scope(), false)
 	s.fullPanel.Close()
 	s.fullPanel = nil
-}
-
-// countdownOf says how long there was to a moment, as minutes and
-// seconds; overdue says so.
-func countdownOf(left time.Duration) string {
-	if left <= 0 {
-		return "时间到"
-	}
-	m := int(left.Minutes())
-	sec := int(left.Seconds()) % 60
-	if m >= 60 {
-		return strconv.Itoa(int(left.Hours())) + " 小时 " + strconv.Itoa(m%60) + " 分"
-	}
-	return strconv.Itoa(m) + ":" + two(sec)
-}
-
-// two says a number as two digits, for a clock.
-func two(n int) string {
-	if n < 10 {
-		return "0" + strconv.Itoa(n)
-	}
-	return strconv.Itoa(n)
 }
 
 // petStay is how long the pet stays out for one firing before it goes
