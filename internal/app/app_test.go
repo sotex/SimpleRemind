@@ -92,6 +92,9 @@ func TestAReminderFiresWhenItsTimeComes(t *testing.T) {
 func TestAPausedReminderDoesNotFire(t *testing.T) {
 	app, _ := startApp(t, time.Date(2026, 6, 1, 9, 0, 0, 0, time.Local))
 
+	if !app.Exists("text:全暂停") {
+		t.Errorf("the pause switch has no visible label; the window holds %v", app.Texts())
+	}
 	makeReminder(t, app, "喝水")
 
 	// The app's one switch holds every reminder back.

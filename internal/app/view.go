@@ -134,15 +134,27 @@ func (s *state) sidebarItem(cx *core.Scope, id, label string, icon func() *core.
 // sidebarFooter holds the app's one switch that touches everything,
 // and the door to the settings.
 func (s *state) sidebarFooter(cx *core.Scope) core.Node {
+	colors := ui.ColorsOf(cx)
 	return core.View{
 		TestID: "sidebar-footer",
 		Style:  core.Style{Padding: core.All(12), Gap: 10},
 		Children: []core.Node{
-			ui.Switch{
-				Checked:  s.paused.Get,
-				OnChange: s.setPaused,
-				Label:    "暂停全部提醒",
-				TestID:   "pause-all",
+			// ui.Switch's Label is only for assistive technology, so the
+			// switch needs a visible caption next to it.
+			core.View{
+				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
+				Children: []core.Node{
+					core.Text{Content: "全暂停", StyleFunc: func() core.Style {
+						return ui.TypeLabel.Merge(core.Style{Color: colors.Text(), FlexShrink: core.Shrink(1)})
+					}},
+					core.View{Style: core.Style{FlexGrow: 1}},
+					ui.Switch{
+						Checked:  s.paused.Get,
+						OnChange: s.setPaused,
+						Label:    "全暂停",
+						TestID:   "pause-all",
+					},
+				},
 			},
 			ui.Button{
 				Text:    "日历",
