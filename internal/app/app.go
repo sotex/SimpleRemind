@@ -14,7 +14,9 @@ import (
 
 // Run starts the app.
 func Run() {
-	nsgo.Run(App, nsgo.WindowSize(1080, 700))
+	// 160 + 420 + 540: the sidebar, the list and the detail pane's
+	// default widths, so the middle column starts at 420 points.
+	nsgo.Run(App, nsgo.WindowSize(1120, 700))
 }
 
 // App opens the app's window, its tray icon and its clock. NSGo calls it

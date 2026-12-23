@@ -29,24 +29,28 @@ func (s *state) root(cx *core.Scope) core.Node {
 		Style:  core.Style{FlexGrow: 1, Background: colors.Background(), Color: colors.Text()},
 		Children: []core.Node{
 			ui.SidebarShell{
-				Variant:           ui.SidebarShellPlain,
-				Sidebar:           []core.Node{s.sidebar(cx)},
-				SidebarFooter:     []core.Node{s.sidebarFooter(cx)},
+				Variant:       ui.SidebarShellPlain,
+				Sidebar:       []core.Node{s.sidebar(cx)},
+				SidebarFooter: []core.Node{s.sidebarFooter(cx)},
+				// 160 / 420 / 540 across the window's 1120 default
+				// width: the list column takes what is left.
+				DefaultWidth: 160,
+				MinWidth:     160,
 				// The banner lives above the list, not above the whole
 				// window: at the very top it sat where the settings'
 				// and editor's close buttons are, and both its own
 				// close button and the layout shift it caused made
 				// those buttons unusable while a notice was up.
-			Content:           []core.Node{s.bannerBar(cx), s.listPane(cx)},
-			Right:             []core.Node{s.rightPane(cx)},
-			RightOpen:         func() bool { return true },
-			// RightWidth stays unset on purpose: a set width pins the
-			// pane and its drag handle only reports, never moves. With
-			// it unset the shell keeps the width itself and the handle
-			// works; these three are the default and the bounds.
-			RightDefaultWidth: 380,
-			RightMinWidth:     320,
-			RightMaxWidth:     560,
+				Content:   []core.Node{s.bannerBar(cx), s.listPane(cx)},
+				Right:     []core.Node{s.rightPane(cx)},
+				RightOpen: func() bool { return true },
+				// RightWidth stays unset on purpose: a set width pins the
+				// pane and its drag handle only reports, never moves. With
+				// it unset the shell keeps the width itself and the handle
+				// works; these three are the default and the bounds.
+				RightDefaultWidth: 540,
+				RightMinWidth:     320,
+				RightMaxWidth:     560,
 				Header:            []core.Node{s.header(cx)},
 				Actions:           []core.Node{s.newButton(cx)},
 			},
