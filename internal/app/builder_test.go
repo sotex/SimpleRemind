@@ -1,6 +1,7 @@
 package app
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -29,10 +30,9 @@ func pickKind(t *testing.T, app *nsgotest.App, kind string) {
 
 // typeText types text into a field, one character at a time.
 //
-// The app redraws its window after every keystroke. A person types a
-// character, sees the window answer, and types the next; a keystroke that
-// arrives in the same breath as the one before it lands on a field that
-// has already been replaced. The test types as a person does.
+// This is the slow, human way to type. The tests that care about keeping
+// the keyboard focus within a field use App.Type with the whole string
+// at once instead, which fails if a keystroke rebuilds the field.
 func typeText(t *testing.T, app *nsgotest.App, selector, text string) {
 	t.Helper()
 	for _, r := range text {
@@ -216,6 +216,71 @@ func TestAWorkdayRuleHasNoCronExpression(t *testing.T) {
 	// giving an expression that would mean something else.
 	if !app.Exists("id:preview-no-cron") {
 		t.Errorf("the app did not say that there is no cron expression; it holds %v", app.Texts())
+	}
+}
+
+// A cron expression has spaces and digits, so losing the focus after
+// one character used to drop the rest of what was typed.
+func TestTheCronFieldKeepsFocusWhileTyping(t *testing.T) {
+	app, _ := startApp(t, time.Date(2026, 6, 1, 9, 0, 0, 0, time.Local))
+
+	openEditor(t, app, "开会")
+	pickKind(t, app, "cron")
+	app.Type("id:field-cron", "0 9 * * 1-5")
+	app.Settle()
+
+	if !app.Exists("id:cron-converted") {
+		t.Errorf("the expression was not typed in full; the window holds %v", app.Texts())
+	}
+}
+
+// Time fields are segmented digit inputs; a rebuild after the first
+// digit used to leave the field and lose the remaining digits.
+func TestTheTimeFieldKeepsFocusWhileTyping(t *testing.T) {
+	app, _ := startApp(t, time.Date(2026, 6, 1, 8, 0, 0, 0, time.Local))
+
+	openEditor(t, app, "喝水")
+	pickKind(t, app, "每天")
+	app.Type("id:field-time-first", "1430")
+	app.Settle()
+
+	if !app.Exists("text:14:30") {
+		t.Errorf("the time was not typed in full; the window holds %v", app.Texts())
+	}
+}
+
+// Every time field in the editor shares the same rule controls, so
+// check the other shapes too: a one-time moment and an interval's
+// anchor and window.
+func TestEveryTimeFieldKeepsFocusWhileTyping(t *testing.T) {
+	app, _ := startApp(t, time.Date(2026, 6, 1, 8, 0, 0, 0, time.Local))
+
+	openEditor(t, app, "喝水")
+	app.Type("id:field-time", "1430")
+	app.Settle()
+	if !app.Exists("text:14:30") {
+		t.Errorf("the one-time moment lost digits; the window holds %v", app.Texts())
+	}
+
+	pickKind(t, app, "间隔")
+	app.Type("id:field-anchor-time", "1035")
+	app.Settle()
+	app.Type("id:field-window-start", "0900")
+	app.Settle()
+	app.Type("id:field-window-end", "1930")
+	app.Settle()
+	if !app.Exists("text:10:35") {
+		t.Errorf("the interval anchor lost digits; the window holds %v", app.Texts())
+	}
+	found := false
+	for _, text := range app.Texts() {
+		if strings.Contains(text, "09:00–19:30") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Errorf("the interval window lost digits; the window holds %v", app.Texts())
 	}
 }
 

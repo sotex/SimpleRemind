@@ -139,7 +139,12 @@ func (s *state) rightPane(cx *core.Scope) core.Node {
 			return s.calendarView(cx)
 		case s.editing.Get() != "":
 			s.diag("rightPane: editor %q", s.editing.Get())
-			return s.editor(cx)
+			// The editor's controls read the draft. If those reads were
+			// tracked by this region, every keystroke would tear down and
+			// rebuild the whole pane, taking the keyboard focus out of
+			// the field being typed into. The editor's own smaller
+			// regions handle the changes they need to show.
+			return core.Untracked(cx, func() core.Node { return s.editor(cx) })
 		default:
 			s.diag("rightPane: detail")
 			return s.detail(cx)

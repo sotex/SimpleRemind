@@ -297,15 +297,6 @@ func (s *state) calendarDayEditor(cx *core.Scope) []core.Node {
 		ui.FormSection{Title: "标记的日子", Children: []core.Node{
 			ui.FormRow{
 				Title: "日期",
-				Control: ui.Input{
-					Value:       s.newCalendarDate.Get,
-					OnChange:    s.newCalendarDate.Set,
-					Placeholder: "2026-01-09",
-					TestID:      "calendar-date-text",
-				},
-			},
-			ui.FormRow{
-				Title: "或从日历选",
 				Control: ui.DatePicker{
 					Value: func() base.DateValue {
 						text := s.newCalendarDate.Get()

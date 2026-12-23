@@ -56,13 +56,17 @@ func kindName(kind domain.Kind) string {
 // It is built from the kind of rule: a different set of controls for
 // each kind, and the same preview below them all.
 func (s *state) ruleBuilder(cx *core.Scope) core.Node {
+	// Only a change of kind needs to replace the controls. Tracking the
+	// whole draft here would rebuild every time and cron field on each
+	// keystroke and drop the keyboard focus out of the field.
+	kind := core.NewMemo(cx, func() domain.Kind { return s.draft.Get().Rule.Kind })
 	return core.View{
 		TestID: "rule-builder",
 		Style:  core.Style{Gap: 14},
 		Children: []core.Node{
 			s.kindPicker(),
 			core.Dynamic(func(cx *core.Scope) core.Node {
-				return s.kindControls(cx)
+				return s.kindControls(cx, kind.Get())
 			}),
 		},
 	}
@@ -187,8 +191,8 @@ func (s *state) anchorFor(rule domain.RuleSpec) *time.Time {
 }
 
 // kindControls are the controls for the rule's kind.
-func (s *state) kindControls(cx *core.Scope) core.Node {
-	switch s.draft.Get().Rule.Kind {
+func (s *state) kindControls(cx *core.Scope, kind domain.Kind) core.Node {
+	switch kind {
 	case domain.KindOnce:
 		return core.View{Style: core.Style{Gap: 8}, Children: []core.Node{
 			ui.FormRow{Title: "日期", Control: s.dateField()},
@@ -198,20 +202,20 @@ func (s *state) kindControls(cx *core.Scope) core.Node {
 		return s.intervalControls()
 	case domain.KindDaily, domain.KindWorkday:
 		return core.View{Style: core.Style{Gap: 8}, Children: []core.Node{
-			ui.FormRow{Title: "时刻", Control: s.timesField()},
+			ui.FormRow{Title: "时刻", Control: s.timesField(cx)},
 		}}
 	case domain.KindWeekly:
 		return core.View{Style: core.Style{Gap: 8}, Children: []core.Node{
 			ui.FormRow{Title: "星期", Control: s.weekdaysField()},
-			ui.FormRow{Title: "时刻", Control: s.timesField()},
+			ui.FormRow{Title: "时刻", Control: s.timesField(cx)},
 		}}
 	case domain.KindMonthly:
 		return core.View{Style: core.Style{Gap: 8}, Children: []core.Node{
 			ui.FormRow{Title: "几号", Control: s.monthDaysField()},
-			ui.FormRow{Title: "时刻", Control: s.timesField()},
+			ui.FormRow{Title: "时刻", Control: s.timesField(cx)},
 		}}
 	case domain.KindLunarYearly:
-		return s.lunarControls()
+		return s.lunarControls(cx)
 	case domain.KindCron:
 		return s.cronControls()
 	default:
@@ -341,6 +345,7 @@ func (s *state) anchorField() core.Node {
 				TestID:      "field-anchor-date",
 			},
 			ui.TimeField{
+				HourCycle: base.HourCycle23,
 				Value: func() base.TimeOfDay {
 					at := s.anchor()
 					return base.TimeOfDay{Hour: at.Hour(), Minute: at.Minute()}
@@ -377,6 +382,7 @@ func (s *state) windowField() core.Node {
 		Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
 		Children: []core.Node{
 			ui.TimeField{
+				HourCycle: base.HourCycle23,
 				Value: func() base.TimeOfDay {
 					minutes, ok := parseClock(s.windowStart())
 					if !ok {
@@ -391,6 +397,7 @@ func (s *state) windowField() core.Node {
 			},
 			core.Text{Content: "至"},
 			ui.TimeField{
+				HourCycle: base.HourCycle23,
 				Value: func() base.TimeOfDay {
 					minutes, ok := parseClock(s.windowEnd())
 					if !ok {
@@ -399,7 +406,7 @@ func (s *state) windowField() core.Node {
 					return base.TimeOfDay{Hour: minutes / 60, Minute: minutes % 60}
 				},
 				OnChange: func(v base.TimeOfDay) {
-					s.setWindow(v.Hour, v.Minute, s.windowStart())
+					s.setWindowEnd(v.Hour, v.Minute)
 				},
 				TestID: "field-window-end",
 			},
@@ -445,6 +452,17 @@ func (s *state) setWindow(startHour, startMinute int, end string) {
 			end = "18:00"
 		}
 		d.Rule.Window = &domain.TimeWindow{Start: formatClock(startHour, startMinute), End: end}
+	})
+}
+
+// setWindowEnd changes the end of the day's window, leaving its start alone.
+func (s *state) setWindowEnd(hour, minute int) {
+	s.editDraft(func(d *domain.Reminder) {
+		start := "09:00"
+		if d.Rule.Window != nil && d.Rule.Window.Start != "" {
+			start = d.Rule.Window.Start
+		}
+		d.Rule.Window = &domain.TimeWindow{Start: start, End: formatClock(hour, minute)}
 	})
 }
 
@@ -542,7 +560,7 @@ func (s *state) setMonthDay(day int) {
 }
 
 // lunarControls are the controls of a lunar rule.
-func (s *state) lunarControls() core.Node {
+func (s *state) lunarControls(cx *core.Scope) core.Node {
 	return core.View{Style: core.Style{Gap: 8}, Children: []core.Node{
 		ui.FormRow{
 			Title:  "农历日期",
@@ -579,7 +597,7 @@ func (s *state) lunarControls() core.Node {
 				},
 			},
 		},
-		ui.FormRow{Title: "时刻", Control: s.timesField()},
+		ui.FormRow{Title: "时刻", Control: s.timesField(cx)},
 	}}
 }
 
@@ -731,11 +749,10 @@ func (s *state) cronFeedback(cx *core.Scope) core.Node {
 //
 // It shows the rule's times and lets the user change the first one; a
 // rule that fires at several times of the day is written out below.
-func (s *state) timesField() core.Node {
-	times := s.draft.Get().Rule.ByTimes
-	if len(times) == 0 {
-		times = []string{"09:00"}
-	}
+func (s *state) timesField(cx *core.Scope) core.Node {
+	// Only adding or removing a time changes which rows exist. A memo on
+	// the count keeps editing one time from rebuilding its own field.
+	count := core.NewMemo(cx, func() int { return len(s.draft.Get().Rule.ByTimes) })
 	return core.View{
 		Style: core.Style{Gap: 6},
 		Children: []core.Node{
@@ -743,13 +760,8 @@ func (s *state) timesField() core.Node {
 				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
 				Children: []core.Node{
 					ui.TimeField{
-						Value: func() base.TimeOfDay {
-							minutes, ok := parseClock(times[0])
-							if !ok {
-								return base.TimeOfDay{Hour: 9}
-							}
-							return base.TimeOfDay{Hour: minutes / 60, Minute: minutes % 60}
-						},
+						HourCycle: base.HourCycle23,
+						Value:     s.timeAt(0),
 						OnChange: func(v base.TimeOfDay) {
 							s.setTime(0, v.Hour, v.Minute)
 						},
@@ -765,9 +777,28 @@ func (s *state) timesField() core.Node {
 				},
 			},
 			core.Dynamic(func(cx *core.Scope) core.Node {
-				return s.extraTimes(times)
+				_ = count.Get()
+				return s.extraTimes(core.Untracked(cx, func() []string {
+					return s.draft.Get().Rule.ByTimes
+				}))
 			}),
 		},
+	}
+}
+
+// timeAt reads one of the rule's times of the day, so a field follows
+// changes made elsewhere without holding on to a stale snapshot.
+func (s *state) timeAt(index int) func() base.TimeOfDay {
+	return func() base.TimeOfDay {
+		times := s.draft.Get().Rule.ByTimes
+		if index >= len(times) {
+			return base.TimeOfDay{Hour: 9}
+		}
+		minutes, ok := parseClock(times[index])
+		if !ok {
+			return base.TimeOfDay{Hour: 9}
+		}
+		return base.TimeOfDay{Hour: minutes / 60, Minute: minutes % 60}
 	}
 }
 
@@ -779,18 +810,15 @@ func (s *state) extraTimes(times []string) core.Node {
 	var rows []core.Node
 	for i := 1; i < len(times); i++ {
 		index := i
-		text := times[index]
-		minutes, ok := parseClock(text)
-		if !ok {
+		if _, ok := parseClock(times[index]); !ok {
 			continue
 		}
 		rows = append(rows, core.View{
 			Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
 			Children: []core.Node{
 				ui.TimeField{
-					Value: func() base.TimeOfDay {
-						return base.TimeOfDay{Hour: minutes / 60, Minute: minutes % 60}
-					},
+					HourCycle: base.HourCycle23,
+					Value:     s.timeAt(index),
 					OnChange: func(v base.TimeOfDay) {
 						s.setTime(index, v.Hour, v.Minute)
 					},

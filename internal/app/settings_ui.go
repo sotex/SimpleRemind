@@ -1,6 +1,10 @@
 package app
 
 import (
+	"fmt"
+	"time"
+
+	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
@@ -75,12 +79,12 @@ func (s *state) settingsView(cx *core.Scope) core.Node {
 						Style: core.Style{Direction: core.Row, Gap: 12, AlignItems: core.AlignCenter},
 						Children: []core.Node{
 							s.quietField(cx, "setting-quiet-start", "从", func() string { return s.settings.Get().Quiet.Start },
-								func(v string) { s.saveSettingsWith(func(st *domain.Settings) { st.Quiet.Start = v }) }),
+								func(v string) { s.saveSettingsWith(func(st *domain.Settings) { st.Quiet.Start = v }) }, base.TimeOfDay{Hour: 23}),
 							core.Text{Content: "到", StyleFunc: func() core.Style {
 								return core.Style{Color: colors.Muted()}
 							}},
 							s.quietField(cx, "setting-quiet-end", "", func() string { return s.settings.Get().Quiet.End },
-								func(v string) { s.saveSettingsWith(func(st *domain.Settings) { st.Quiet.End = v }) }),
+								func(v string) { s.saveSettingsWith(func(st *domain.Settings) { st.Quiet.End = v }) }, base.TimeOfDay{Hour: 8}),
 						},
 					}
 				},
@@ -212,10 +216,10 @@ func (s *state) systemPanel(cx *core.Scope) core.Node {
 	}
 }
 
-// quietField is one end of the quiet hours, typed as a clock time.
-// What the user types is kept as it is typed; the settings clean up
-// what they cannot read when they are saved.
-func (s *state) quietField(cx *core.Scope, testID, label string, get func() string, set func(string)) core.Node {
+// quietField is one end of the quiet hours, picked as a clock time.
+// The settings store it as "HH:MM"; an unreadable value falls back to
+// the default for that end until the user picks a time.
+func (s *state) quietField(cx *core.Scope, testID, label string, get func() string, set func(string), fallback base.TimeOfDay) core.Node {
 	colors := ui.ColorsOf(cx)
 	return core.View{
 		Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
@@ -223,12 +227,20 @@ func (s *state) quietField(cx *core.Scope, testID, label string, get func() stri
 			core.Text{Content: label, StyleFunc: func() core.Style {
 				return core.Style{Color: colors.Muted()}
 			}},
-			ui.Input{
-				Value:       get,
-				OnChange:    set,
-				Placeholder: "23:00",
-				Style:       core.Style{Width: core.Pt(96)},
-				TestID:      testID,
+			ui.TimeField{
+				HourCycle: base.HourCycle23,
+				Value: func() base.TimeOfDay {
+					at, err := time.Parse("15:04", get())
+					if err != nil {
+						return fallback
+					}
+					return base.TimeOfDay{Hour: at.Hour(), Minute: at.Minute()}
+				},
+				OnChange: func(v base.TimeOfDay) {
+					set(fmt.Sprintf("%02d:%02d", v.Hour, v.Minute))
+				},
+				Style:  core.Style{Width: core.Pt(96)},
+				TestID: testID,
 			},
 		},
 	}

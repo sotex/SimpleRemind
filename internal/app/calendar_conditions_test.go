@@ -60,7 +60,7 @@ func makeMarkedCalendar(t *testing.T, app *nsgotest.App, name, date, mark string
 	app.Settle()
 	app.Clear("id:calendar-name")
 	typeText(t, app, "id:calendar-name", name)
-	typeText(t, app, "id:calendar-date-text", date)
+	pickCalendarDate(t, app, date)
 	typeText(t, app, "id:calendar-day-name", mark)
 	app.Press("id:calendar-day-add")
 	app.Settle()

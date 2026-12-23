@@ -134,6 +134,7 @@ func (s *state) dateField() core.Node {
 // timeField is the hour the reminder fires at.
 func (s *state) timeField() core.Node {
 	return ui.TimeField{
+		HourCycle: base.HourCycle23,
 		Value: func() base.TimeOfDay {
 			at := s.draft.Get().Rule.Moment().Local()
 			return base.TimeOfDay{Hour: at.Hour(), Minute: at.Minute(), Second: at.Second()}

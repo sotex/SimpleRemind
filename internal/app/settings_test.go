@@ -1,6 +1,7 @@
 package app
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -42,16 +43,14 @@ func TestTheSettingsRememberWhatTheyWereGiven(t *testing.T) {
 	app, _ := startApp(t, time.Date(2026, 6, 1, 9, 0, 0, 0, time.Local))
 
 	openSettings(t, app)
-	app.Clear("id:setting-quiet-start")
-	app.Settle()
-	app.Type("id:setting-quiet-start", "22:15")
+	app.Type("id:setting-quiet-start", "2215")
 	app.Settle()
 
 	app.Press("id:settings-close")
 	app.Settle()
 	openSettings(t, app)
-	if got := app.Find("id:setting-quiet-start").Text; got != "22:15" {
-		t.Errorf("the quiet hours start at %q after a round trip, want 22:15", got)
+	if got := strings.Join(app.Texts(), " "); !strings.Contains(got, "22 : 15") {
+		t.Errorf("the quiet hours did not keep 22:15 after a round trip; the pane holds %v", app.Texts())
 	}
 }
 

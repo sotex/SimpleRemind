@@ -13,43 +13,61 @@ import (
 // fire on. They write into the same CalendarFilters the engine reads,
 // so a chip and a preview can never disagree.
 func (s *state) calendarConditions(cx *core.Scope) core.Node {
-	chips := []core.Node{
-		s.filterChip("仅工作日", "workday", "workday", "calcond-workday"),
-		s.filterChip("跳过节假日", "exclude", "holiday", "calcond-holiday"),
-		s.filterChip("仅周末", "weekend", "weekend", "calcond-weekend"),
-	}
-	lunar, hasLunar := s.lunarFilter()
-	chips = append(chips, ui.ToggleButton{
-		Text:     "农历某天",
-		On:       func() bool { return hasLunar },
-		OnChange: func(on bool) { s.toggleLunarFilter(on) },
-		TestID:   "calcond-lunar",
+	// The lunar-date inputs appear only when the lunar chip is on.
+	// A boolean memo keeps this region from rebuilding on every
+	// keystroke elsewhere in the editor: rebuilding a field drops the
+	// keyboard focus out of it.
+	lunarOn := core.NewMemo(cx, func() bool {
+		_, ok := s.lunarFilter()
+		return ok
 	})
-	if hasLunar {
-		chips = append(chips,
-			ui.NumberInput{
-				Value: func() float64 { return float64(lunar.Lunar.Month) },
-				OnChange: func(v float64) {
-					s.setLunarFilter(int(v), lunar.Lunar.Day)
-				},
-				Min: 1, Max: 12, Step: 1, Precision: 0,
-				TestID: "calcond-lunar-month",
+	chips := core.Dynamic(func(cx *core.Scope) core.Node {
+		items := []core.Node{
+			s.filterChip("仅工作日", "workday", "workday", "calcond-workday"),
+			s.filterChip("跳过节假日", "exclude", "holiday", "calcond-holiday"),
+			s.filterChip("仅周末", "weekend", "weekend", "calcond-weekend"),
+			ui.ToggleButton{
+				Text:     "农历某天",
+				On:       func() bool { _, ok := s.lunarFilter(); return ok },
+				OnChange: func(on bool) { s.toggleLunarFilter(on) },
+				TestID:   "calcond-lunar",
 			},
-			core.Text{Content: "月"},
-			ui.NumberInput{
-				Value: func() float64 { return float64(lunar.Lunar.Day) },
-				OnChange: func(v float64) {
-					s.setLunarFilter(lunar.Lunar.Month, int(v))
+		}
+		if lunarOn.Get() {
+			items = append(items,
+				ui.NumberInput{
+					Value: func() float64 {
+						lunar, _ := s.lunarFilter()
+						return float64(lunar.Lunar.Month)
+					},
+					OnChange: func(v float64) {
+						lunar, _ := s.lunarFilter()
+						s.setLunarFilter(int(v), lunar.Lunar.Day)
+					},
+					Min: 1, Max: 12, Step: 1, Precision: 0,
+					TestID: "calcond-lunar-month",
 				},
-				Min: 1, Max: 30, Step: 1, Precision: 0,
-				TestID: "calcond-lunar-day",
-			},
-			core.Text{Content: "日"},
-		)
-	}
+				core.Text{Content: "月"},
+				ui.NumberInput{
+					Value: func() float64 {
+						lunar, _ := s.lunarFilter()
+						return float64(lunar.Lunar.Day)
+					},
+					OnChange: func(v float64) {
+						lunar, _ := s.lunarFilter()
+						s.setLunarFilter(lunar.Lunar.Month, int(v))
+					},
+					Min: 1, Max: 30, Step: 1, Precision: 0,
+					TestID: "calcond-lunar-day",
+				},
+				core.Text{Content: "日"},
+			)
+		}
+		return core.View{Style: core.Style{Direction: core.Row, Gap: 6, Wrap: core.Wrap}, Children: items}
+	})
 
 	children := []core.Node{
-		core.View{Style: core.Style{Direction: core.Row, Gap: 6, Wrap: core.Wrap}, Children: chips},
+		chips,
 		s.customCalendarField(),
 		core.Text{ContentFunc: s.describeCalendarConditions, Style: ui.TypeCaption},
 	}

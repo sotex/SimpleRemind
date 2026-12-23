@@ -1,6 +1,8 @@
 package app
 
 import (
+	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +17,57 @@ func openCalendars(t *testing.T, app *nsgotest.App) {
 	if !app.Exists("id:calendar-view") {
 		t.Fatal("the calendar pane did not open")
 	}
+}
+
+// pickCalendarDate chooses a day through the DatePicker popup, turning
+// its months as a person would.
+func pickCalendarDate(t *testing.T, app *nsgotest.App, date string) {
+	t.Helper()
+	target, err := time.ParseInLocation("2006-01-02", date, time.Local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.Press("id:calendar-date")
+	app.Settle()
+	dayLabel := fmt.Sprintf("%s, %s %d, %d", target.Weekday().String(), target.Month().String(), target.Day(), target.Year())
+	for step := 0; step < 24; step++ {
+		if app.Exists("label:" + dayLabel) {
+			app.Press("label:" + dayLabel)
+			app.Settle()
+			return
+		}
+		month, year := pickerMonth(app)
+		if month == 0 || year == 0 {
+			t.Fatalf("the date picker showed no month; texts: %v", app.Texts())
+		}
+		delta := (target.Year()-year)*12 + int(target.Month()) - month
+		if delta < 0 {
+			app.Press("label:Previous month")
+		} else {
+			app.Press("label:Next month")
+		}
+		app.Settle()
+	}
+	t.Fatalf("could not reach %s in the date picker", date)
+}
+
+// pickerMonth reads the month and year the open calendar is showing.
+func pickerMonth(app *nsgotest.App) (int, int) {
+	short := []string{"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"}
+	month, year := 0, 0
+	for _, v := range app.QueryMounted("label:/.*/") {
+		for i, m := range short {
+			if v.Props.Label == m {
+				month = i + 1
+			}
+		}
+		if len(v.Props.Label) == 4 {
+			if n, err := strconv.Atoi(v.Props.Label); err == nil && n > 1900 {
+				year = n
+			}
+		}
+	}
+	return month, year
 }
 
 func TestTheCalendarPaneShowsTheBuiltIns(t *testing.T) {
@@ -52,7 +105,7 @@ func TestACustomCalendarCanBeMadeAndMarked(t *testing.T) {
 		t.Errorf("the calendar did not keep its name; the pane holds %v", app.Texts())
 	}
 
-	typeText(t, app, "id:calendar-date-text", "2026-01-09")
+	pickCalendarDate(t, app, "2026-01-09")
 	typeText(t, app, "id:calendar-day-name", "周五倒垃圾")
 	app.Press("id:calendar-day-add")
 	app.Settle()
